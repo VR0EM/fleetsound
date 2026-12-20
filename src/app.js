@@ -1,0 +1,321 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { EventBus } from './core/eventBus.js';
+import { UserError } from './core/errors.js';
+import { AudioEngine } from './core/audioEngine.js';
+import { YtDlpAdapter } from './adapters/ytDlpAdapter.js';
+import { SpotifyAdapter } from './adapters/spotifyAdapter.js';
+import { DiscordAdapter } from './adapters/discordAdapter.js';
+import { createAuth } from './auth.js';
+import { keepState, loadState } from './store.js';
+
+const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
+export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
+const MAX_BODY_BYTES = 64 * 1024;
+const SSE_HEARTBEAT_MS = 25_000;
+// A stalled SSE client (a sleeping laptop, a dead proxy) is dropped before its buffer grows.
+const SSE_MAX_BUFFERED_BYTES = 1024 * 1024;
+
+// Defence in depth for the web UI: nothing loads from elsewhere, nothing frames it.
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy':
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'",
+  'Referrer-Policy': 'no-referrer',
+};
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+// ---------------------------------------------------------------------------
+// Input validation: every request field passes through one of these.
+
+function text(value, field, { max = 200, fallback } = {}) {
+  if (value === undefined && fallback !== undefined) return fallback;
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new UserError(`"${field}" must be a non-empty string.`);
+  }
+  if (value.length > max) throw new UserError(`"${field}" is longer than ${max} characters.`);
+  return value.trim();
+}
+
+function oneOf(value, field, allowed) {
+  if (!allowed.includes(value)) {
+    throw new UserError(`"${field}" must be one of: ${allowed.join(', ')}.`);
+  }
+  return value;
+}
+
+function number(value, field) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new UserError(`"${field}" must be a number.`);
+  }
+  return value;
+}
+
+const userName = (value, fallback) => text(value, 'user', { max: 40, fallback });
+// A signed-in Discord member acts under their own name, whatever the request says.
+const actor = (viewer, value, fallback) => viewer.name ?? userName(value, fallback);
+
+// ---------------------------------------------------------------------------
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+async function readBody(req) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
+    // Also blocks cross-site form posts: browsers can't send JSON cross-origin without CORS.
+    throw Object.assign(new UserError('Content-Type must be application/json.'), { statusCode: 415 });
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      throw Object.assign(new UserError('Request payload too large.'), { statusCode: 413 });
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  if (!raw) return {};
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new UserError('Invalid JSON payload.');
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new UserError('JSON body must be an object.');
+  }
+  return body;
+}
+
+/** The simulated adapters, or in production the real ones (loaded lazily so the simulation needs no npm install). */
+async function createAdapters(config, eventBus) {
+  if (config.mode !== 'production') {
+    const spotify = new SpotifyAdapter(eventBus, config.spotifyDeviceName, { connect: config.enableSpotifyConnect });
+    return { ytDlp: new YtDlpAdapter(eventBus, config.ytCookiesPath), spotify, output: undefined };
+  }
+  const [{ YtDlpLive }, { SpotifyLive }, { VoiceOutput }] = await Promise.all([
+    import('./adapters/ytDlpLive.js'),
+    import('./adapters/spotifyLive.js'),
+    import('./adapters/voiceOutput.js'),
+  ]);
+  const ytDlp = new YtDlpLive(eventBus, config.ytCookiesPath);
+  await ytDlp.init();
+
+  let connect;
+  if (config.enableSpotifyConnect) {
+    const { GoLibrespotConnect } = await import('./adapters/spotifyConnect.js');
+    connect = new GoLibrespotConnect({ eventBus, deviceName: config.spotifyDeviceName, dataDir: config.spotifyDataDir });
+    await connect.launch();
+  }
+  return {
+    ytDlp,
+    spotify: new SpotifyLive(eventBus, connect),
+    output: new VoiceOutput({ ytDlp, eventBus }),
+  };
+}
+
+export async function createApp(config) {
+  const eventBus = new EventBus();
+  const { ytDlp, spotify, output } = await createAdapters(config, eventBus);
+  const engine = new AudioEngine({ eventBus, ytDlp, spotify, output, config });
+  const discord = new DiscordAdapter({ engine, eventBus });
+  const auth = createAuth(config);
+  let store = null;
+  if (config.mode === 'production') {
+    engine.restore(loadState(config.statePath) ?? {});
+    store = keepState(engine, eventBus, config.statePath);
+  }
+  const startedAt = Date.now();
+  const sseClients = new Set();
+
+  // Seed two sample tracks in simulation mode so the UI is immediately alive.
+  if (config.mode === 'simulation' && config.seedSamples !== false) {
+    await engine.enqueue('lofi chill beats', 'Alex', 'discord');
+    await engine.enqueue('https://open.spotify.com/track/golden', 'Sam', 'discord');
+  }
+
+  // Simulator controls; in production Discord itself provides these.
+  const simOnly = (handler) => (body, viewer) => {
+    if (config.mode === 'production') throw new UserError('Only available in simulation mode.');
+    return handler(body, viewer);
+  };
+
+  const snapshot = (viewer) => ({
+    version: VERSION,
+    viewer,
+    engine: engine.getState(),
+    discordMessages: discord.getMessages(),
+    logs: eventBus.logs,
+  });
+
+  const routes = {
+    'POST /api/discord/command': simOnly(({ user, command }, viewer) =>
+      discord.handleCommand(actor(viewer, user, 'Alex'), text(command, 'command', { max: 500 }))),
+
+    'POST /api/queue/add': ({ query, user }, viewer) =>
+      engine.enqueue(text(query, 'query', { max: 500 }), actor(viewer, user, 'You (Web UI)'), 'web_ui'),
+
+    'POST /api/queue/remove': ({ id }) => engine.removeFromQueue(text(id, 'id')),
+
+    'POST /api/queue/move': ({ id, direction }) =>
+      engine.moveInQueue(text(id, 'id'), oneOf(direction, 'direction', ['up', 'down'])),
+
+    'POST /api/player/control': ({ action, value, actor: name }, viewer) => {
+      const who = actor(viewer, name, 'Web UI');
+      switch (oneOf(action, 'action', ['toggle', 'next', 'prev', 'stop', 'shuffle', 'loop', 'volume', 'seek'])) {
+        case 'toggle': return engine.togglePause(who);
+        case 'next': return engine.skip(who);
+        case 'prev': return engine.previous(who);
+        case 'stop': return engine.stop(who);
+        case 'shuffle': return engine.shuffleQueue(who);
+        case 'loop': return engine.setLoop(undefined, who);
+        case 'volume': return engine.setVolume(number(value, 'value'), who);
+        case 'seek': return engine.seek(number(value, 'value'), who);
+      }
+    },
+
+    'POST /api/spotify/connect': ({ action }) => {
+      switch (oneOf(action, 'action', ['start', 'next', 'stop', 'jam'])) {
+        case 'start': return engine.startSpotifyConnect();
+        case 'next': return engine.nextSpotifyTrack();
+        case 'stop': return engine.stopSpotifyConnect();
+        case 'jam': return engine.toggleSpotifyJam();
+      }
+    },
+
+    'POST /api/settings/policy': ({ policy }) => engine.setHandoverPolicy(policy),
+
+    'POST /api/settings/cookies': simOnly(({ status, note }) => {
+      const updated = ytDlp.setCookieStatus(status, note === undefined ? '' : text(note, 'note'));
+      eventBus.emit('state', engine.getState());
+      return { ok: true, ytDlp: updated };
+    }),
+
+    'POST /api/voice/listeners': simOnly(({ listeners }) => {
+      if (!Array.isArray(listeners) || listeners.length > 50) {
+        throw new UserError('"listeners" must be an array of at most 50 names.');
+      }
+      engine.setVoiceListeners(listeners.map((name) => userName(name)));
+      return { ok: true };
+    }),
+
+    'POST /api/voice/connection': simOnly(({ connected }) => {
+      if (typeof connected !== 'boolean') throw new UserError('"connected" must be a boolean.');
+      return connected ? engine.joinVoice() : engine.leaveVoice();
+    }),
+  };
+
+  function openEventStream(req, res, viewer) {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot(viewer))}\n\n`);
+
+    const unsubscribe = eventBus.subscribe((event, payload) => {
+      if (res.writableLength > SSE_MAX_BUFFERED_BYTES) return res.destroy();
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    });
+    // Comment lines keep reverse proxies from closing an idle stream.
+    const heartbeat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
+    const client = { res, heartbeat };
+    sseClients.add(client);
+
+    const cleanup = () => {
+      unsubscribe();
+      clearInterval(heartbeat);
+      sseClients.delete(client);
+    };
+    req.on('close', cleanup);
+    res.on('error', cleanup);
+  }
+
+  async function serveStatic(res, pathname) {
+    const filePath = path.join(PUBLIC_DIR, path.normalize(pathname === '/' ? '/index.html' : pathname));
+    const stat = filePath.startsWith(PUBLIC_DIR + path.sep) && (await fs.stat(filePath).catch(() => null));
+    if (!stat?.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Not found');
+    }
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES[path.extname(filePath)] || 'application/octet-stream' });
+    res.end(await fs.readFile(filePath));
+  }
+
+  const server = http.createServer(async (req, res) => {
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      // An unparsable request target must not become an unhandled rejection (a crash).
+      res.writeHead(400);
+      return res.end();
+    }
+    const { pathname } = url;
+
+    try {
+      if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/health') {
+        const state = engine.getState();
+        return sendJson(res, 200, {
+          status: 'ok',
+          version: VERSION,
+          mode: config.mode,
+          uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+          activeSource: state.activeSource,
+          voiceConnected: state.voiceChannel.connected,
+        });
+      }
+
+      if (await auth.handle(req, res, url)) return;
+      const viewer = auth.viewer(req, url);
+      if (!viewer) return auth.refuse(res, pathname);
+
+      if (req.method === 'GET' && pathname === '/api/events') return openEventStream(req, res, viewer);
+      if (req.method === 'GET' && pathname === '/api/state') return sendJson(res, 200, snapshot(viewer));
+
+      const route = routes[`${req.method} ${pathname}`];
+      if (route) return sendJson(res, 200, await route(await readBody(req), viewer));
+
+      if (pathname.startsWith('/api/')) return sendJson(res, 404, { ok: false, error: 'Unknown endpoint.' });
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+      }
+      return await serveStatic(res, pathname);
+    } catch (err) {
+      if (err instanceof UserError) {
+        return sendJson(res, err.statusCode, { ok: false, error: err.message });
+      }
+      console.error(err);
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Internal server error.' });
+    }
+  });
+
+  function close() {
+    store?.flush();
+    engine.destroy();
+    spotify.connect.shutdown?.();
+    for (const { res, heartbeat } of sseClients) {
+      clearInterval(heartbeat);
+      res.end();
+    }
+    sseClients.clear();
+    return new Promise((resolve) => server.close(resolve));
+  }
+
+  return { server, engine, eventBus, discord, output, auth, close };
+}

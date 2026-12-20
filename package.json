@@ -1,0 +1,37 @@
+{
+  "name": "fleetsound",
+  "version": "1.0.0",
+  "description": "Self-hosted Discord music bot: YouTube, Spotify links and Spotify Connect in one voice channel, with a live web remote.",
+  "homepage": "https://vr0em.github.io/fleetsound/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VR0EM/fleetsound.git"
+  },
+  "bugs": {
+    "url": "https://github.com/VR0EM/fleetsound/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "discord",
+    "discord-bot",
+    "music-bot",
+    "self-hosted",
+    "spotify-connect",
+    "yt-dlp",
+    "docker"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "discord.js": "^14.28.1",
+    "opusscript": "^0.0.8"
+  }
+}

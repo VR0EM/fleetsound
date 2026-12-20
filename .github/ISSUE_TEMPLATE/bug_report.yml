@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant part of `docker compose logs`. Remove tokens and other secrets.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in the web remote (System tab) and at /api/health.
+      placeholder: "1.0.0"
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you run it?
+      options:
+        - Docker Compose
+        - Docker, another way
+        - Node.js directly
+        - Simulation

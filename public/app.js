@@ -1,0 +1,684 @@
+const BAR_COUNT = 44;
+
+let currentUser = 'You (Admin)';
+let latestState = null;
+let lastTrackId = null;
+let lastQueueKey = null;
+let lastSpotifyKey = null;
+let lastJamKey = null;
+let draggingVolume = false;
+
+const el = (id) => document.getElementById(id);
+
+function formatTime(seconds = 0) {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+/** POST JSON; never throws, so a dropped connection can't leave the UI stuck. */
+async function apiPost(url, body = {}) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, error: 'Connection lost. Try again in a moment.' };
+  }
+  if (res.status === 401) location.assign('/'); // the session ran out: sign in again
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    data.ok = false;
+    data.error ??= res.statusText || `HTTP ${res.status}`;
+    console.warn(`${url}: ${data.error}`);
+  }
+  return data;
+}
+
+function escapeHtml(value = '') {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+const LOG_LEVELS = new Set(['info', 'warn', 'error', 'success']);
+const logLevel = (level) => (LOG_LEVELS.has(level) ? level : 'info');
+
+// --- Live bars -----------------------------------------------------------------------
+// In production the server sends the loudness of 24 frequency bands about 23 times a
+// second, measured as the audio goes out to Discord. The bars mirror them around the
+// centre (bass in the middle, highs at the edges), and still show progress and seek.
+const LIVE_DELAY_MS = 250; // Discord plays a little behind the meter
+const LIVE_STALE_MS = 400;
+const liveFrames = [];
+const bars = { el: [], height: new Float32Array(BAR_COUNT), rest: new Float32Array(BAR_COUNT) };
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let energy = 0;
+let bassAverage = 0;
+
+/** A calm, track-specific shape for when nothing is measured (paused, idle). */
+function buildWaveform(seedStr = 'idle') {
+  let seed = 0;
+  for (let i = 0; i < seedStr.length; i += 1) seed = (seed * 31 + seedStr.charCodeAt(i)) % 9973;
+  const container = el('waveform');
+  if (!bars.el.length) {
+    container.innerHTML = '<span class="wave-bar"></span>'.repeat(BAR_COUNT);
+    bars.el = [...container.children];
+  }
+  for (let i = 0; i < BAR_COUNT; i += 1) {
+    const envelope = Math.sin((i / (BAR_COUNT - 1)) * Math.PI);
+    const wave = 0.5 + 0.32 * Math.sin(i * 0.55 + seed * 0.13) + 0.18 * Math.cos(i * 1.25 + seed * 0.07);
+    bars.rest[i] = Math.max(0.12, Math.min(0.92, ((18 + wave * 74) * (0.35 + 0.65 * envelope)) / 100));
+  }
+}
+
+function updateWaveformProgress(ratio) {
+  const activeCount = Math.round(ratio * bars.el.length);
+  bars.el.forEach((bar, i) => bar.classList.toggle('played', i < activeCount));
+}
+
+function receiveLevels(levels) {
+  const now = performance.now();
+  liveFrames.push({ t: now, levels });
+  while (liveFrames.length && now - liveFrames[0].t > 2000) liveFrames.shift();
+}
+
+/** The measured levels people are hearing right now, or null. */
+function liveLevels(now) {
+  const due = now - LIVE_DELAY_MS;
+  let frame = null;
+  for (const f of liveFrames) {
+    if (f.t > due) break;
+    frame = f;
+  }
+  return frame && due - frame.t < LIVE_STALE_MS ? frame.levels : null;
+}
+
+/** The simulation has no audio: a plausible spectrum at 120 BPM, so the demo moves too. */
+function simulatedLevels(now) {
+  const beat = Math.max(0, Math.sin((now / 1000) * Math.PI * 2)) ** 8;
+  return Array.from({ length: 24 }, (_, b) => {
+    const v = 0.6 - b * 0.013 + 0.16 * Math.sin(now * 0.0031 + b * 0.9) + 0.1 * Math.sin(now * 0.0077 + b * 2.1) + (b < 6 ? beat * 0.3 : 0);
+    return Math.max(0, Math.min(1, v)) * 100;
+  });
+}
+
+function drawBars(now) {
+  const playing = Boolean(latestState?.isPlaying && latestState.currentTrack);
+  let levels = null;
+  if (playing && !reducedMotion.matches) {
+    levels = liveLevels(now) ?? (latestState.mode === 'simulation' ? simulatedLevels(now) : null);
+  }
+  const mid = (BAR_COUNT - 1) / 2;
+  for (let i = 0; i < BAR_COUNT; i += 1) {
+    let target = bars.rest[i] * (playing ? 1 : 0.7);
+    if (levels) {
+      const pos = (Math.abs(i - mid) / mid) * (levels.length - 1);
+      const lo = Math.floor(pos);
+      const hi = Math.min(lo + 1, levels.length - 1);
+      target = 0.06 + 0.9 * ((levels[lo] * (1 - (pos - lo)) + levels[hi] * (pos - lo)) / 100);
+    }
+    // Quick to rise, slow to fall: how a level meter reads naturally.
+    const h = bars.height[i];
+    const next = h + (target - h) * (target > h ? 0.5 : 0.14);
+    if (Math.abs(next - h) > 0.001) {
+      bars.height[i] = next;
+      bars.el[i].style.height = `${(next * 100).toFixed(1)}%`;
+    }
+  }
+  // Beats (the bass rising above its recent average) make the ambient glow pulse.
+  const bass = levels ? (levels[0] + levels[1] + levels[2] + levels[3]) / 400 : 0;
+  bassAverage += (bass - bassAverage) * 0.03;
+  const beat = Math.max(0, Math.min(1, (bass - bassAverage) * 5));
+  const nextEnergy = energy + (beat - energy) * (beat > energy ? 0.45 : 0.07);
+  if (Math.abs(nextEnergy - energy) > 0.002) {
+    energy = nextEnergy;
+    document.documentElement.style.setProperty('--energy', energy.toFixed(3));
+  }
+  requestAnimationFrame(drawBars);
+}
+
+// --- Artwork and ambient glow ---------------------------------------------------------
+let artworkUrl = null;
+let ambientIndex = 0;
+
+function renderArtwork(url) {
+  url = /^(https:\/\/|\/covers\/)/.test(url ?? '') ? url : null; // a cover, or a demo cover
+  if (url === artworkUrl) return;
+  artworkUrl = url;
+  const art = el('npArt');
+  art.hidden = !url;
+  if (url) art.src = url;
+  // Two layers cross-fade, so a new cover blends in instead of popping.
+  const layers = document.querySelectorAll('.ambient-layer');
+  ambientIndex ^= 1;
+  const next = layers[ambientIndex];
+  if (url) next.style.backgroundImage = `url(${JSON.stringify(url)})`;
+  next.classList.toggle('on', Boolean(url));
+  layers[ambientIndex ^ 1].classList.remove('on');
+}
+
+function renderEngine(engine) {
+  latestState = engine;
+  document.documentElement.dataset.mode = engine.mode;
+
+  // Topbar
+  const vc = engine.voiceChannel;
+  el('statusDot').style.background = vc.connected ? 'var(--status-ok)' : 'var(--status-warn)';
+  el('voiceStatusText').textContent = vc.connected
+    ? `${vc.name} · ${vc.listeners.length}`
+    : 'Disconnected';
+
+  const sourceNames = {
+    IDLE: 'Standby',
+    QUEUE: 'Queue',
+    SPOTIFY_CONNECT: 'Spotify Connect',
+  };
+  el('activeSourceLabel').textContent = sourceNames[engine.activeSource] || engine.activeSource;
+
+  // Stage & Now Playing
+  const track = engine.currentTrack;
+  const trackKey = track ? track.id : 'idle';
+  if (trackKey !== lastTrackId) {
+    lastTrackId = trackKey;
+    buildWaveform(trackKey);
+  }
+
+  renderArtwork(track?.thumbnail);
+
+  const ratio = track && track.duration ? Math.min(1, track.elapsed / track.duration) : 0;
+  updateWaveformProgress(ratio);
+
+  el('stageEngine').textContent = track?.streamInfo ? track.streamInfo.engine : 'Standby';
+  el('stageBitrate').textContent = track?.streamInfo ? track.streamInfo.bitrate : '0 ads';
+  el('stagePipeline').textContent = engine.pipeline.codec;
+  el('stageRam').textContent = `${engine.pipeline.ramMb} MB RAM`;
+
+  el('npTitle').textContent = track ? track.title : 'Nothing playing';
+  el('npArtist').textContent = track
+    ? `${track.artist} · by ${track.requestedBy}`
+    : 'Add a track to get started';
+
+  const pct = ratio * 100;
+  el('progressFill').style.width = `${pct}%`;
+  el('progressThumb').style.left = `${pct}%`;
+  el('scrubberTrack').setAttribute('aria-valuenow', String(Math.round(pct)));
+  el('elapsedTime').textContent = track ? formatTime(track.elapsed) : '0:00';
+  el('remainingTime').textContent = track
+    ? `-${formatTime(Math.max(0, track.duration - track.elapsed))}`
+    : '-0:00';
+
+  el('playPauseBtn').classList.toggle('is-playing', Boolean(engine.isPlaying && track));
+  el('playPauseBtn').setAttribute('aria-label', engine.isPlaying && track ? 'Pause' : 'Play');
+  el('scrubberTrack').setAttribute('aria-valuetext', track ? `${formatTime(track.elapsed)} of ${formatTime(track.duration)}` : 'Nothing playing');
+  const loop = el('loopBtn');
+  loop.classList.toggle('active', engine.loopMode !== 'off');
+  loop.dataset.loop = engine.loopMode;
+  loop.title = { off: 'Repeat off', track: 'Repeating this song', queue: 'Repeating the queue' }[engine.loopMode];
+  loop.setAttribute('aria-label', loop.title);
+  el('quickSpotifyBtn').classList.toggle('active', Boolean(engine.spotify.playing));
+
+  const volSlider = el('volumeSlider');
+  if (!draggingVolume) {
+    volSlider.value = engine.volume;
+    volSlider.style.setProperty('--vol', `${engine.volume}%`);
+    el('volumeValue').textContent = `${engine.volume}%`;
+  }
+
+  const notice = el('disconnectNotice');
+  if (engine.autoDisconnectCountdown !== null) {
+    notice.classList.remove('hidden');
+    notice.textContent = `Voice channel is empty — auto-disconnecting in ${engine.autoDisconnectCountdown}s`;
+  } else {
+    notice.classList.add('hidden');
+  }
+
+  // Queue: state arrives every second, so only rebuild the list when it actually changed
+  // (rebuilding drops hover and focus, and can swallow clicks).
+  const queueKey = JSON.stringify(engine.queue.map((t) => [t.id, t.title, t.artist, t.requestedBy, t.duration]));
+  if (queueKey !== lastQueueKey) {
+    lastQueueKey = queueKey;
+    renderQueue(engine.queue);
+  }
+
+  // System Tab
+  renderSystem(engine);
+}
+
+function renderQueue(queue) {
+  el('queueCount').textContent = queue.length;
+  const queueList = el('queueList');
+  if (queue.length === 0) {
+    queueList.innerHTML = `
+      <li class="queue-empty">
+        <div class="queue-empty-title">No tracks up next.</div>
+        <div class="queue-empty-actions">
+          <button class="btn-outline" data-quick-add="lofi chill beats" type="button">+ Lofi Beats</button>
+          <button class="btn-outline" data-quick-add="Neon Harbor Golden Hour" type="button">+ Golden Hour</button>
+          <button class="btn-outline" data-quick-add="Velvet Circuit Midnight Overpass" type="button">+ Midnight Overpass</button>
+        </div>
+      </li>`;
+  } else {
+    queueList.innerHTML = queue
+      .map(
+        (item, idx) => `
+      <li class="queue-item">
+        <span class="queue-index">${idx + 1}</span>
+        <div class="queue-main">
+          <div class="queue-title">${escapeHtml(item.title)}</div>
+          <div class="queue-meta">${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}${
+            item.origin === 'spotify_matched' ? ' · Spotify → yt-dlp' : ''
+          }</div>
+        </div>
+        <span class="queue-duration">${formatTime(item.duration)}</span>
+        <div class="queue-actions">
+          <button class="row-icon-btn" data-q-move="up" data-q-id="${escapeHtml(item.id)}" type="button" aria-label="Move ${escapeHtml(item.title)} up"${idx === 0 ? ' disabled' : ''}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+          <button class="row-icon-btn" data-q-move="down" data-q-id="${escapeHtml(item.id)}" type="button" aria-label="Move ${escapeHtml(item.title)} down"${idx === queue.length - 1 ? ' disabled' : ''}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <button class="row-icon-btn" data-q-remove="${escapeHtml(item.id)}" type="button" aria-label="Remove ${escapeHtml(item.title)}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </li>`
+      )
+      .join('');
+  }
+}
+
+function renderSystem(engine) {
+  const vc = engine.voiceChannel;
+  const sp = engine.spotify;
+  // No Connect device (turned off): no Spotify controls, and no handover to choose.
+  el('spotifyRow').hidden = !sp.available;
+  el('policyRow').hidden = !sp.available;
+  el('quickSpotifyBtn').hidden = !sp.available;
+  // Rebuilt only on change: state arrives every second, and a rebuilt link loses clicks.
+  const spotifyKey = JSON.stringify([sp.pairing, sp.playing, sp.connected, sp.deviceName, engine.mode]);
+  if (!spotifyNotice && spotifyKey !== lastSpotifyKey) {
+    lastSpotifyKey = spotifyKey;
+    renderSpotifyDesc(sp, engine.mode);
+  }
+  el('spJamBtn').textContent = sp.jamActive ? 'End Jam' : 'Start Jam';
+
+  const jamKey = JSON.stringify([sp.jamActive, sp.jamUrl, sp.jamParticipants]);
+  if (jamKey !== lastJamKey) {
+    lastJamKey = jamKey;
+    const jamBanner = el('jamBanner');
+    jamBanner.classList.toggle('hidden', !sp.jamActive);
+    jamBanner.innerHTML = sp.jamActive
+      ? `<strong>Spotify Jam active</strong> · ${escapeHtml(sp.jamUrl)} · Listeners: ${escapeHtml(sp.jamParticipants.join(', '))}`
+      : '';
+  }
+
+  const policyDescriptions = {
+    queue_priority: 'Queue pauses Spotify Connect whenever someone runs /play.',
+    spotify_priority: 'Spotify keeps playing; /play queues tracks without interrupting.',
+    strict_lock: 'No automatic preemption; stop the active source first.',
+  };
+  el('policyDesc').textContent = policyDescriptions[engine.handoverPolicy] || '';
+  document.querySelectorAll('#policySegmented .seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.policy === engine.handoverPolicy);
+  });
+
+  const cookieDescriptions = {
+    valid_premium: 'YT Premium active · 256kbps Opus (hot-reloaded without restart)',
+    none: 'No cookies · public ad-free stream (128kbps Opus)',
+    expired: 'Cookies expired · falling back to public stream',
+  };
+  el('cookieDesc').textContent = cookieDescriptions[engine.ytDlp.cookieStatus] || '';
+  document.querySelectorAll('#cookieSegmented .seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.cookie === engine.ytDlp.cookieStatus);
+  });
+
+  el('toggleVoiceBtn').textContent = vc.connected ? 'Leave' : 'Join';
+  el('toggleEmptyBtn').textContent = vc.listeners.length === 0 ? 'Add listeners' : 'Empty channel';
+}
+
+let spotifyNotice = null; // a refusal from the device, shown for a few seconds
+
+function renderSpotifyDesc(sp, mode) {
+  const desc = el('spotifyDesc');
+  if (sp.pairing && /^https:\/\//.test(sp.pairing.url)) {
+    desc.innerHTML = `Pair your Spotify account: <a href="${escapeHtml(sp.pairing.url)}" target="_blank" rel="noopener noreferrer">open the link</a> · code <strong>${escapeHtml(sp.pairing.code)}</strong>`;
+    return;
+  }
+  desc.textContent = sp.playing
+    ? `Streaming on "${sp.deviceName}"`
+    : sp.connected
+      ? `Paused on "${sp.deviceName}"`
+      : mode === 'production'
+        ? `Pick "${sp.deviceName}" under "Connect to a device" in the Spotify app`
+        : `Standby as "${sp.deviceName}"`;
+}
+
+async function spotifyAction(action) {
+  const res = await apiPost('/api/spotify/connect', { action });
+  if (res.ok !== false || !res.reason) return;
+  clearTimeout(spotifyNotice);
+  el('spotifyDesc').textContent = res.reason;
+  spotifyNotice = setTimeout(() => {
+    spotifyNotice = null;
+    lastSpotifyKey = null; // redraw on the next state
+    if (latestState) renderSpotifyDesc(latestState.spotify, latestState.mode);
+  }, 6000);
+}
+
+function renderDiscordMessages(messages) {
+  const feed = el('chatFeed');
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24;
+  if (!messages.length) {
+    feed.innerHTML = '<p class="chat-empty">Commands from Discord show up here.</p>';
+    return;
+  }
+  feed.innerHTML = messages
+    .map((m) => {
+      // A user's slash command as a chip, its name in bold: "/play never gonna…"
+      const command = !m.isBot && /^\/\S+/.exec(m.text);
+      const body = command
+        ? `<div class="chat-command"><b>${escapeHtml(command[0])}</b>${escapeHtml(m.text.slice(command[0].length))}</div>`
+        : `<div class="chat-text">${escapeHtml(m.text)}</div>`;
+      return `
+    <div class="chat-msg ${m.isBot ? 'bot-msg' : 'user-msg'}">
+      <span class="chat-avatar" aria-hidden="true">${escapeHtml([...m.author.trim()][0]?.toUpperCase() ?? '?')}</span>
+      <div class="chat-head">
+        <span class="chat-author">${escapeHtml(m.author)}</span>
+        <span class="chat-time">${escapeHtml(m.time)}</span>
+      </div>
+      ${body}
+    </div>`;
+    })
+    .join('');
+  if (atBottom) feed.scrollTop = feed.scrollHeight;
+}
+
+function renderLogs(logs) {
+  el('logFeed').innerHTML = logs
+    .map(
+      (entry) => `
+    <div class="log-entry log-${logLevel(entry.level)}">
+      <span class="log-time">${escapeHtml(entry.time)}</span>
+      <span class="log-src">${escapeHtml(entry.source)}</span>
+      <span class="log-msg">${escapeHtml(entry.message)}</span>
+    </div>`
+    )
+    .join('');
+}
+
+function prependLog(entry) {
+  const feed = el('logFeed');
+  const div = document.createElement('div');
+  div.className = `log-entry log-${logLevel(entry.level)}`;
+  div.innerHTML = `
+    <span class="log-time">${escapeHtml(entry.time)}</span>
+    <span class="log-src">${escapeHtml(entry.source)}</span>
+    <span class="log-msg">${escapeHtml(entry.message)}</span>`;
+  feed.prepend(div);
+  while (feed.children.length > 60) {
+    feed.lastElementChild.remove();
+  }
+}
+
+// Theme toggle (dark / light)
+el('themeToggle').addEventListener('click', () => {
+  const root = document.documentElement;
+  const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  root.setAttribute('data-theme', next);
+  try {
+    localStorage.setItem('fleetsound-theme', next);
+  } catch {
+    // storage blocked (private mode): the theme just isn't remembered
+  }
+});
+
+try {
+  const savedTheme = localStorage.getItem('fleetsound-theme');
+  if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.setAttribute('data-theme', savedTheme);
+  else if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.setAttribute('data-theme', 'light');
+} catch {
+  // storage blocked
+}
+
+// Tabs
+document.querySelectorAll('.tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.tab;
+    document.querySelectorAll('.tab').forEach((t) => {
+      t.classList.toggle('active', t === tab);
+      t.setAttribute('aria-selected', String(t === tab));
+    });
+    document.querySelectorAll('.tab-view').forEach((view) => {
+      view.classList.toggle('active', view.id === `view-${target}`);
+    });
+  });
+});
+
+// Transport & Volume
+document.querySelectorAll('[data-player-action]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    apiPost('/api/player/control', { action: btn.dataset.playerAction, actor: 'Web UI' });
+  });
+});
+
+el('quickSpotifyBtn').addEventListener('click', () => {
+  spotifyAction(latestState?.spotify.playing ? 'stop' : 'start');
+});
+
+el('volumeSlider').addEventListener('pointerdown', () => (draggingVolume = true));
+el('volumeSlider').addEventListener('input', (e) => {
+  e.target.style.setProperty('--vol', `${e.target.value}%`);
+  el('volumeValue').textContent = `${e.target.value}%`;
+});
+
+el('volumeSlider').addEventListener('change', (e) => {
+  draggingVolume = false;
+  apiPost('/api/player/control', { action: 'volume', value: Number(e.target.value), actor: 'Web UI' });
+});
+
+// Interactive seeking on both scrubber track and acoustic waveform
+function seekFromPointer(event, container) {
+  if (!latestState?.currentTrack?.duration) return;
+  const rect = container.getBoundingClientRect();
+  if (!rect.width) return;
+  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  const seconds = Math.floor(ratio * latestState.currentTrack.duration);
+  apiPost('/api/player/control', { action: 'seek', value: seconds, actor: 'Web UI' });
+}
+
+el('scrubberTrack').addEventListener('click', (e) => seekFromPointer(e, el('scrubberTrack')));
+el('waveform').addEventListener('click', (e) => seekFromPointer(e, el('waveform')));
+
+// Keyboard shortcuts (Space = play/pause, / = focus add input, ArrowLeft/Right = seek ±10s)
+document.addEventListener('keydown', (e) => {
+  const active = document.activeElement;
+  const isTyping = active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.isContentEditable;
+
+  if (e.key === 'Escape' && isTyping) {
+    active.blur();
+    return;
+  }
+  // Leave typing, browser shortcuts (Alt+← is Back) and focused controls alone.
+  if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (active?.closest('button, a, select, [role="tab"], [role="slider"]') && e.key !== '/') return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    apiPost('/api/player/control', { action: 'toggle', actor: 'Keyboard' });
+  } else if (e.key === '/') {
+    e.preventDefault();
+    document.querySelector('.tab[data-tab="queue"]')?.click();
+    el('webQueueInput')?.focus();
+  } else if (e.key === 'ArrowRight' && latestState?.currentTrack?.duration) {
+    e.preventDefault();
+    apiPost('/api/player/control', {
+      action: 'seek',
+      value: Math.min(latestState.currentTrack.duration - 1, latestState.currentTrack.elapsed + 10),
+      actor: 'Keyboard',
+    });
+  } else if (e.key === 'ArrowLeft' && latestState?.currentTrack) {
+    e.preventDefault();
+    apiPost('/api/player/control', {
+      action: 'seek',
+      value: Math.max(0, latestState.currentTrack.elapsed - 10),
+      actor: 'Keyboard',
+    });
+  }
+});
+
+// Queue form & list actions
+const QUEUE_PLACEHOLDER = el('webQueueInput').placeholder;
+let queueNoticeTimer = null;
+el('webQueueForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = el('webQueueInput');
+  const query = input.value.trim();
+  if (!query) return;
+  // Resolving a real track takes a few seconds, and can fail: say both in the field itself.
+  clearTimeout(queueNoticeTimer);
+  input.value = '';
+  input.disabled = true;
+  input.placeholder = 'Searching…';
+  const res = await apiPost('/api/queue/add', { query, user: currentUser });
+  input.disabled = false;
+  input.placeholder = res.ok ? QUEUE_PLACEHOLDER : res.error;
+  el('queueStatus').textContent = res.ok ? '' : res.error;
+  if (!res.ok) {
+    queueNoticeTimer = setTimeout(() => {
+      input.placeholder = QUEUE_PLACEHOLDER;
+      el('queueStatus').textContent = '';
+    }, 5000);
+  }
+  input.focus();
+});
+
+el('queueList').addEventListener('click', (e) => {
+  const quickBtn = e.target.closest('[data-quick-add]');
+  if (quickBtn) {
+    apiPost('/api/queue/add', { query: quickBtn.dataset.quickAdd, user: currentUser });
+    return;
+  }
+  const removeBtn = e.target.closest('[data-q-remove]');
+  if (removeBtn) {
+    apiPost('/api/queue/remove', { id: removeBtn.dataset.qRemove });
+    return;
+  }
+  const moveBtn = e.target.closest('[data-q-move]');
+  if (moveBtn) {
+    apiPost('/api/queue/move', { id: moveBtn.dataset.qId, direction: moveBtn.dataset.qMove });
+  }
+});
+
+// Discord tab
+el('userPills').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-user]');
+  if (!btn) return;
+  currentUser = btn.dataset.user;
+  document.querySelectorAll('#userPills .seg-btn').forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+});
+
+el('discordForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = el('discordInput');
+  let cmd = input.value.trim();
+  if (!cmd) return;
+  if (!cmd.startsWith('/')) cmd = `/${cmd}`;
+  input.value = '';
+  await apiPost('/api/discord/command', { user: currentUser, command: cmd });
+});
+
+document.querySelectorAll('[data-cmd]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    apiPost('/api/discord/command', { user: currentUser, command: btn.dataset.cmd });
+  });
+});
+
+// System tab
+el('spStartBtn').addEventListener('click', () => spotifyAction('start'));
+el('spJamBtn').addEventListener('click', () => spotifyAction('jam'));
+el('spStopBtn').addEventListener('click', () => spotifyAction('stop'));
+
+el('policySegmented').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-policy]');
+  if (!btn) return;
+  apiPost('/api/settings/policy', { policy: btn.dataset.policy });
+});
+
+el('cookieSegmented').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-cookie]');
+  if (!btn) return;
+  apiPost('/api/settings/cookies', { status: btn.dataset.cookie });
+});
+
+el('toggleVoiceBtn').addEventListener('click', () => {
+  if (!latestState) return;
+  apiPost('/api/voice/connection', { connected: !latestState.voiceChannel.connected });
+});
+
+el('toggleEmptyBtn').addEventListener('click', () => {
+  if (!latestState) return;
+  const next = latestState.voiceChannel.listeners.length === 0 ? ['You (Admin)', 'Alex', 'Sam'] : [];
+  apiPost('/api/voice/listeners', { listeners: next });
+});
+
+// Initial waveform & SSE stream
+buildWaveform('idle');
+requestAnimationFrame(drawBars);
+
+/** The signed-in Discord member, with a way out. Hidden without a Discord login. */
+function renderViewer(viewer) {
+  const link = el('viewer');
+  link.hidden = !viewer?.name;
+  if (link.hidden) return;
+  link.title = `Signed in as ${viewer.name} · sign out`;
+  link.setAttribute('aria-label', link.title);
+  el('viewerAvatar').src = /^https:\/\//.test(viewer.avatar ?? '') ? viewer.avatar : '';
+}
+
+// The browser retries a dropped stream by itself, except after an HTTP error (a
+// restarting server, a proxy's 502): then it gives up, so we reconnect ourselves.
+let retryDelay = 1000;
+function connectEvents() {
+  const events = new EventSource('/api/events');
+  const on = (type, render) =>
+    events.addEventListener(type, (e) => {
+      try {
+        render(JSON.parse(e.data));
+      } catch (err) {
+        console.warn(`Bad ${type} event`, err);
+      }
+    });
+  on('snapshot', (snap) => {
+    retryDelay = 1000;
+    renderViewer(snap.viewer);
+    el('version').textContent = snap.version ? `v${snap.version}` : '';
+    renderEngine(snap.engine);
+    renderDiscordMessages(snap.discordMessages);
+    renderLogs(snap.logs);
+  });
+  on('state', renderEngine);
+  on('levels', receiveLevels);
+  on('discord', renderDiscordMessages);
+  on('log', prependLog);
+  events.addEventListener('error', () => {
+    el('statusDot').style.background = 'var(--status-warn)';
+    el('voiceStatusText').textContent = 'Reconnecting…';
+    if (events.readyState === EventSource.CLOSED) {
+      events.close();
+      // Refused rather than dropped? Then the session ran out: sign in again.
+      fetch('/api/state').then((res) => res.status === 401 && location.assign('/'), () => {});
+      setTimeout(connectEvents, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 30000);
+    }
+  });
+}
+connectEvents();

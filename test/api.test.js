@@ -1,0 +1,114 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { loadConfig } from '../src/config.js';
+import { createApp } from '../src/app.js';
+
+async function start(env = {}) {
+  const app = await createApp({ ...loadConfig(env), seedSamples: false });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const post = (path, body, headers = {}) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+  return { app, base, post };
+}
+
+describe('HTTP API', () => {
+  let ctx;
+  before(async () => { ctx = await start(); });
+  after(() => ctx.app.close());
+
+  it('serves health and the UI', async () => {
+    const health = await fetch(`${ctx.base}/api/health`).then((r) => r.json());
+    assert.equal(health.status, 'ok');
+    assert.equal((await fetch(`${ctx.base}/api/health`, { method: 'HEAD' })).status, 200);
+    const page = await fetch(`${ctx.base}/`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+  });
+
+  it('adds to the queue and drives the player', async () => {
+    const add = await ctx.post('/api/queue/add', { query: 'lofi', user: 'Maya' }).then((r) => r.json());
+    assert.equal(add.ok, true);
+    assert.equal(add.added[0].requestedBy, 'Maya');
+
+    const vol = await ctx.post('/api/player/control', { action: 'volume', value: 40 }).then((r) => r.json());
+    assert.equal(vol.volume, 40);
+
+    const cmd = await ctx.post('/api/discord/command', { user: 'Sam', command: '/pause' }).then((r) => r.json());
+    assert.equal(cmd.reply, 'Paused by Sam.');
+  });
+
+  it('answers bad input with 400 and a clear message', async () => {
+    const cases = [
+      ['/api/queue/add', 'null'],
+      ['/api/queue/add', '{"query":""}'],
+      ['/api/queue/add', '{"query":"lofi","user":123}'],
+      ['/api/queue/add', '{not json'],
+      ['/api/queue/move', '{"id":"x","direction":"sideways"}'],
+      ['/api/player/control', '{"action":"volume","value":"loud"}'],
+      ['/api/player/control', '{"action":"explode"}'],
+      ['/api/settings/policy', '{"policy":"anarchy"}'],
+      ['/api/settings/cookies', '{"status":"stolen"}'],
+      ['/api/voice/listeners', '{"listeners":"everyone"}'],
+      ['/api/voice/connection', '{"connected":"yes"}'],
+    ];
+    for (const [path, body] of cases) {
+      const res = await ctx.post(path, body);
+      assert.equal(res.status, 400, `${path} ${body}`);
+      assert.equal((await res.json()).ok, false);
+    }
+  });
+
+  it('rejects non-JSON posts, so cross-site forms cannot drive the API', async () => {
+    const res = await ctx.post('/api/player/control', '{"action":"stop"}', { 'Content-Type': 'text/plain' });
+    assert.equal(res.status, 415);
+  });
+
+  it('never leaks paths and 404s on directories, traversal and unknown endpoints', async () => {
+    for (const path of ['/fonts/', '/%2e%2e/package.json', '/missing.css']) {
+      const res = await fetch(ctx.base + path);
+      assert.equal(res.status, 404, path);
+      assert.doesNotMatch(await res.text(), /\/Users|\/app|public/);
+    }
+    assert.equal((await ctx.post('/api/nope', {})).status, 404);
+  });
+
+  it('streams a snapshot over SSE', async () => {
+    const controller = new AbortController();
+    const res = await fetch(`${ctx.base}/api/events`, { signal: controller.signal });
+    const reader = res.body.getReader();
+    const { value } = await reader.read();
+    assert.match(new TextDecoder().decode(value), /^event: snapshot\n/);
+    controller.abort();
+  });
+});
+
+describe('HTTP API with ACCESS_TOKEN', () => {
+  let ctx;
+  before(async () => { ctx = await start({ ACCESS_TOKEN: 's3cret' }); });
+  after(() => ctx.app.close());
+
+  it('keeps health open but locks everything else', async () => {
+    assert.equal((await fetch(`${ctx.base}/api/health`)).status, 200);
+    assert.equal((await fetch(`${ctx.base}/`)).status, 401);
+    assert.equal((await ctx.post('/api/queue/add', { query: 'lofi' })).status, 401);
+    assert.equal((await fetch(`${ctx.base}/?token=wrong`)).status, 401);
+  });
+
+  it('exchanges a valid ?token= for a cookie and accepts Bearer tokens', async () => {
+    const login = await fetch(`${ctx.base}/?token=s3cret`, { redirect: 'manual' });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get('location'), '/');
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+
+    assert.equal((await fetch(`${ctx.base}/`, { headers: { cookie } })).status, 200);
+    const bearer = await ctx.post('/api/queue/add', { query: 'lofi' }, { Authorization: 'Bearer s3cret' });
+    assert.equal(bearer.status, 200);
+  });
+});

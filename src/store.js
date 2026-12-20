@@ -1,0 +1,48 @@
+import fs from 'node:fs';
+
+/** The engine state saved by keepState, or null on a first start (or an unreadable file). */
+export function loadState(path) {
+  try {
+    return JSON.parse(fs.readFileSync(path, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.warn(`Ignoring ${path}: ${err.message}`);
+    return null;
+  }
+}
+
+/**
+ * Saves the engine's queue and settings a few seconds after they change, so a restart
+ * or an update picks up where it left off. flush() saves now and stops.
+ */
+export function keepState(engine, eventBus, path, { delayMs = 5000 } = {}) {
+  let saved = JSON.stringify(engine.persistent());
+  let timer = null;
+  let warned = false;
+
+  function save() {
+    clearTimeout(timer);
+    timer = null;
+    const next = JSON.stringify(engine.persistent());
+    if (next === saved) return;
+    try {
+      // Write then rename, so a crash mid-write never leaves half a file.
+      fs.writeFileSync(`${path}.tmp`, next);
+      fs.renameSync(`${path}.tmp`, path);
+      saved = next;
+    } catch (err) {
+      if (!warned) eventBus.log('engine', `Could not save the queue to ${path}: ${err.message}`, 'warn');
+      warned = true;
+    }
+  }
+
+  const unsubscribe = eventBus.subscribe((event) => {
+    if (event === 'state' && !timer) timer = setTimeout(save, delayMs);
+  });
+
+  return {
+    flush() {
+      unsubscribe();
+      save();
+    },
+  };
+}

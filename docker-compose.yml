@@ -1,0 +1,20 @@
+services:
+  fleetsound:
+    # The released image; without access to it (or with local changes), Compose builds it here.
+    image: ghcr.io/vr0em/fleetsound:latest
+    build: .
+    container_name: fleetsound
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      # Same port inside and outside, so PORT in .env is the only knob.
+      - "${PORT:-3080}:${PORT:-3080}"
+    volumes:
+      # The saved queue, the Spotify login and an optional cookies.txt. Writable by uid 1000.
+      - ./data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 512M

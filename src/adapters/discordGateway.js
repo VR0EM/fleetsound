@@ -1,0 +1,303 @@
+import { Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
+
+/** Slash commands registered in the guild. /jam stays in the Spotify app. */
+export const COMMANDS = [
+  new SlashCommandBuilder()
+    .setName('play')
+    .setDescription('Queue a song or playlist: search text, a YouTube link or a Spotify link')
+    .addStringOption((o) => o.setName('query').setDescription('What to play').setRequired(true).setMaxLength(500)),
+  new SlashCommandBuilder().setName('skip').setDescription('Skip to the next song'),
+  new SlashCommandBuilder().setName('previous').setDescription('Back to the previous song'),
+  new SlashCommandBuilder().setName('pause').setDescription('Pause playback'),
+  new SlashCommandBuilder().setName('resume').setDescription('Resume playback'),
+  new SlashCommandBuilder()
+    .setName('seek')
+    .setDescription('Jump to a time in the song')
+    .addStringOption((o) => o.setName('time').setDescription('Seconds or m:ss, e.g. 1:30').setRequired(true).setMaxLength(8)),
+  new SlashCommandBuilder().setName('nowplaying').setDescription('What is playing, with progress'),
+  new SlashCommandBuilder().setName('queue').setDescription('What is up next'),
+  new SlashCommandBuilder().setName('shuffle').setDescription('Shuffle the queue'),
+  new SlashCommandBuilder()
+    .setName('loop')
+    .setDescription('Repeat the song or the queue')
+    .addStringOption((o) =>
+      o.setName('mode').setDescription('Leave empty to switch to the next mode').addChoices(
+        { name: 'off', value: 'off' },
+        { name: 'this song', value: 'track' },
+        { name: 'the queue', value: 'queue' }
+      )
+    ),
+  new SlashCommandBuilder()
+    .setName('remove')
+    .setDescription('Remove a song from the queue')
+    .addIntegerOption((o) => o.setName('number').setDescription('Its number in /queue').setRequired(true).setMinValue(1)),
+  new SlashCommandBuilder().setName('clear').setDescription('Empty the queue'),
+  new SlashCommandBuilder()
+    .setName('volume')
+    .setDescription('Show or set the volume')
+    .addIntegerOption((o) => o.setName('level').setDescription('0–100').setMinValue(0).setMaxValue(100)),
+  new SlashCommandBuilder().setName('stop').setDescription('Stop playback (the queue stays)'),
+  new SlashCommandBuilder().setName('join').setDescription('Bring FleetSound to your voice channel'),
+  new SlashCommandBuilder().setName('leave').setDescription('Disconnect FleetSound from voice'),
+  new SlashCommandBuilder().setName('help').setDescription('List the commands'),
+].map((command) => command.toJSON());
+
+const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'help']);
+const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
+const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
+
+/** A neutral card from DiscordAdapter as Discord embed data. */
+export function toEmbed(card, { error = false } = {}) {
+  return {
+    color: error ? COLORS.error : COLORS[card.accent] ?? COLORS.queue,
+    ...(card.title && { title: card.title.slice(0, 256) }),
+    ...(card.description && { description: card.description.slice(0, 4096) }),
+    ...(card.fields?.length && { fields: card.fields.map((f) => ({ ...f, value: String(f.value || '—').slice(0, 1024) })) }),
+    ...(/^https:\/\//.test(card.thumbnail ?? '') && { thumbnail: { url: card.thumbnail } }),
+    ...(card.footer && { footer: { text: card.footer.slice(0, 2048) } }),
+  };
+}
+
+/** The now-playing panel's buttons, reflecting play/pause and repeat. */
+export function panelButtons(state) {
+  const button = (action, emoji, { active = false, disabled = false } = {}) => ({
+    type: 2,
+    style: active ? 1 : 2, // primary when on, secondary otherwise
+    custom_id: `fleetsound:${action}`,
+    emoji: { name: emoji },
+    disabled,
+  });
+  const spotify = state.activeSource === 'SPOTIFY_CONNECT';
+  return [
+    {
+      type: 1,
+      components: [
+        button('previous', '⏮️', { disabled: spotify }),
+        button('toggle', state.isPlaying ? '⏸️' : '▶️'),
+        button('skip', '⏭️', { disabled: spotify }),
+        button('shuffle', '🔀', { disabled: spotify || state.queue.length < 2 }),
+        button('loop', state.loopMode === 'track' ? '🔂' : '🔁', { active: state.loopMode !== 'off', disabled: spotify }),
+      ],
+    },
+  ];
+}
+
+/** What changes the panel; everything else (like the clock) is left alone. */
+export function panelKey(state) {
+  const t = state.currentTrack;
+  return t ? [t.id, state.isPlaying, state.loopMode, state.volume, state.queue[0]?.id, state.queue.length].join('|') : '';
+}
+
+/** The link that adds the bot to a server with just the permissions it uses. */
+export function inviteUrl(clientId) {
+  const permissions = (1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 20n) | (1n << 21n); // view, send, embed, connect, speak
+  return `https://discord.com/oauth2/authorize?client_id=${clientId}&scope=bot+applications.commands&permissions=${permissions}`;
+}
+
+/**
+ * Connects the bot to Discord: slash commands and panel buttons go through the shared
+ * DiscordAdapter, voice-channel membership feeds the engine's auto-disconnect, and one
+ * "now playing" panel follows the music in the channel where people use FleetSound.
+ */
+export async function startDiscordGateway({ config, engine, discord, output, eventBus, auth }) {
+  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
+
+  function syncListeners() {
+    const channel = output.connectedChannelId && client.channels.cache.get(output.connectedChannelId);
+    if (!channel) return;
+    engine.setVoiceListeners(channel.members.filter((m) => !m.user.bot).map((m) => m.displayName));
+  }
+
+  // A voice connection that drops for good (not a deliberate leave) ends the session.
+  output.onDisconnect(() => engine.leaveVoice('Voice connection lost'));
+
+  // --- now-playing panel -----------------------------------------------------------
+  const panel = { channel: null, message: null, trackId: null, key: '', timer: null, busy: false, warned: false };
+
+  /** One render at a time; changes that arrive meanwhile get one more render after it. */
+  async function renderPanel() {
+    panel.timer = null;
+    if (panel.busy) {
+      panel.timer = setTimeout(renderPanel, 300);
+      return;
+    }
+    panel.busy = true;
+    try {
+      await drawPanel();
+    } finally {
+      panel.busy = false;
+    }
+  }
+
+  async function drawPanel() {
+    const state = engine.getState();
+    const key = panelKey(state);
+    if (key === panel.key) return;
+    panel.key = key;
+
+    const card = discord.nowPlayingCard(state, { progress: false });
+    try {
+      if (!card) {
+        await panel.message?.delete().catch(() => {});
+        panel.message = null;
+        panel.trackId = null;
+        return;
+      }
+      const payload = { embeds: [toEmbed(card)], components: panelButtons(state), allowedMentions: NO_MENTIONS };
+      if (panel.message && panel.trackId === state.currentTrack.id) {
+        try {
+          await panel.message.edit(payload);
+          return;
+        } catch {
+          panel.message = null; // someone deleted it: post a fresh one below
+        }
+      }
+      if (panel.channel) {
+        // A new song: post the panel again so it sits at the bottom of the channel, as a
+        // silent message (like @silent) so every song change doesn't notify everyone.
+        await panel.message?.delete().catch(() => {});
+        panel.message = await panel.channel.send({ ...payload, flags: MessageFlags.SuppressNotifications });
+        panel.trackId = state.currentTrack.id;
+      }
+    } catch (err) {
+      // Usually missing channel permissions (Discord codes 50001 and 50013).
+      const hint = [50001, 50013].includes(err.code)
+        ? `give FleetSound "View Channel", "Send Messages" and "Embed Links" in #${panel.channel?.name ?? 'this channel'}`
+        : err.message;
+      if (!panel.warned) eventBus.log('discord', `Could not post the now-playing panel: ${hint}.`, 'warn');
+      panel.warned = true;
+    }
+  }
+
+  eventBus.subscribe((event, state) => {
+    if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 800);
+  });
+
+  // --- Discord events ------------------------------------------------------------------
+  client.once(Events.ClientReady, async () => {
+    try {
+      const guild = await client.guilds.fetch(config.discordGuildId).catch(() => null);
+      if (!guild) {
+        eventBus.log('discord', `Bot is not in server ${config.discordGuildId}. Invite it: ${inviteUrl(client.application.id)}`, 'error');
+        return;
+      }
+      // The Web UI's Discord sign-in lets in members of this server, under their nickname.
+      auth?.useDiscord({
+        clientId: client.application.id,
+        member: async (userId) => {
+          const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
+          return member && { name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
+        },
+      });
+      await guild.commands.set(COMMANDS);
+      eventBus.log('discord', `Logged in as ${client.user.tag}; ${COMMANDS.length} commands ready in ${guild.name}.`, 'success');
+    } catch (err) {
+      eventBus.log('discord', `Could not register the slash commands: ${err.message}`, 'error');
+    }
+  });
+
+  client.on(Events.VoiceStateUpdate, (before, after) => {
+    if (after.guild.id !== config.discordGuildId) return;
+    if (after.id === client.user.id) {
+      if (!after.channelId && engine.voiceChannel.connected) engine.leaveVoice('Disconnected from Discord');
+      else if (after.channelId && after.channelId !== before.channelId) engine.joinVoice(after.channel.name);
+    }
+    const botChannel = output.connectedChannelId;
+    if (botChannel && (before.channelId === botChannel || after.channelId === botChannel)) syncListeners();
+  });
+
+  // A channel's bitrate is the ceiling for our Opus stream: follow it when it changes.
+  client.on(Events.ChannelUpdate, (_before, after) => {
+    if (after.id === output.connectedChannelId && after.bitrate) output.setBitrate(after.bitrate);
+  });
+
+  /** Voice rules shared by commands and buttons; returns a refusal, or null. */
+  function voiceRefusal(name, memberChannel) {
+    if (NO_VOICE_NEEDED.has(name)) return null;
+    if (!memberChannel) return 'Join a voice channel first.';
+    const botChannel = output.connectedChannelId;
+    if (botChannel && botChannel !== memberChannel.id && name !== 'join') {
+      return `I'm playing in <#${botChannel}>: join that channel to control me, or use /join.`;
+    }
+    return null;
+  }
+
+  function commandText(interaction) {
+    const name = interaction.commandName;
+    const option = {
+      play: () => interaction.options.getString('query', true),
+      seek: () => interaction.options.getString('time', true),
+      loop: () => interaction.options.getString('mode') ?? '',
+      remove: () => interaction.options.getInteger('number', true),
+      volume: () => interaction.options.getInteger('level') ?? '',
+    }[name];
+    return `/${name} ${option ? option() : ''}`.trim();
+  }
+
+  async function onButton(interaction) {
+    const action = interaction.customId.slice('fleetsound:'.length);
+    const member = interaction.member;
+    const refusal = interaction.guildId === config.discordGuildId ? voiceRefusal(action, member.voice?.channel) : 'Not here.';
+    if (refusal) return interaction.reply({ content: refusal, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+
+    panel.channel = interaction.channel;
+    const text = action === 'toggle' ? (engine.isPlaying ? '/pause' : '/resume') : `/${action}`;
+    const res = await discord.handleCommand(member.displayName, text);
+    if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+    return interaction.deferUpdate(); // the panel itself shows the change
+  }
+
+  client.on(Events.InteractionCreate, async (interaction) => {
+    // Every Discord call can fail (an expired interaction, an API hiccup): never let one escape.
+    try {
+      if (interaction.isButton() && interaction.customId.startsWith('fleetsound:')) await onButton(interaction);
+      else if (interaction.isChatInputCommand()) await onCommand(interaction);
+    } catch (err) {
+      eventBus.log('discord', `Interaction failed: ${err.message}`, 'error');
+    }
+  });
+
+  async function onCommand(interaction) {
+    const ephemeral = (content) => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+    if (interaction.guildId !== config.discordGuildId) return ephemeral('FleetSound only plays in its home server.');
+
+    const name = interaction.commandName;
+    const member = interaction.member;
+    const memberChannel = member.voice?.channel;
+    const refusal = voiceRefusal(name, memberChannel);
+    if (refusal) return ephemeral(refusal);
+
+    panel.channel = interaction.channel;
+    await interaction.deferReply();
+    try {
+      // Joining (1–2 s) and looking up the song (about 3 s) run side by side.
+      let joining = null;
+      if ((name === 'play' || name === 'join') && output.connectedChannelId !== memberChannel.id) {
+        joining = output.connect(memberChannel).then(syncListeners, (err) => {
+          engine.leaveVoice('Could not join');
+          throw err;
+        });
+        engine.joinVoice(memberChannel.name);
+      }
+
+      const [res] = await Promise.all([
+        name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction)),
+        joining,
+      ]);
+
+      if (!res.ok) {
+        // Refusals and mistakes are only shown to whoever made them.
+        await interaction.deleteReply().catch(() => {});
+        await interaction.followUp({ embeds: [toEmbed({ description: res.reply }, { error: true })], flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+        return;
+      }
+      await interaction.editReply({ embeds: [toEmbed(res.card ?? { description: res.reply })], allowedMentions: NO_MENTIONS });
+    } catch (err) {
+      eventBus.log('discord', `/${name} failed: ${err.message}`, 'error');
+      await interaction.editReply({ embeds: [toEmbed({ description: `Something went wrong: ${err.message}` }, { error: true })], allowedMentions: NO_MENTIONS }).catch(() => {});
+    }
+  }
+
+  await client.login(config.discordBotToken);
+  return client;
+}

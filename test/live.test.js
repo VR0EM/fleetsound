@@ -1,0 +1,219 @@
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { configProblems, loadConfig } from '../src/config.js';
+import { EventBus } from '../src/core/eventBus.js';
+import { UserError } from '../src/core/errors.js';
+import { AudioEngine } from '../src/core/audioEngine.js';
+import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
+import { SpotifyLive, parseEmbed, spotifyRef } from '../src/adapters/spotifyLive.js';
+import { isYouTubeUrl, targetFor } from '../src/adapters/ytDlpLive.js';
+import { PassThrough } from 'node:stream';
+import { bufferReady, ffmpegArgs } from '../src/adapters/voiceOutput.js';
+import { COMMANDS } from '../src/adapters/discordGateway.js';
+
+/** Records what the engine asks of a real voice output. */
+function fakeOutput() {
+  const calls = [];
+  return {
+    calls,
+    live: true,
+    failNext: false,
+    end: null,
+    onEnd(fn) { this.end = fn; },
+    async play(track, opts) {
+      calls.push(['play', track.title, opts]);
+      if (this.failNext) { this.failNext = false; throw new Error('stream gone'); }
+    },
+    preload(track) { if (track) calls.push(['preload', track.title]); },
+    setVolume(volume) { calls.push(['setVolume', volume]); },
+    pause() { calls.push(['pause']); },
+    resume() { calls.push(['resume']); },
+    stop() { calls.push(['stop']); },
+    disconnect() { calls.push(['disconnect']); },
+    isAudible: () => true,
+  };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('AudioEngine with a live output', () => {
+  let engine;
+  afterEach(() => engine?.destroy());
+
+  function setup() {
+    const eventBus = new EventBus();
+    const output = fakeOutput();
+    engine = new AudioEngine({
+      eventBus,
+      ytDlp: new YtDlpAdapter(eventBus),
+      spotify: new SpotifyLive(eventBus),
+      output,
+      config: { defaultVolume: 60 },
+    });
+    return { output, eventBus };
+  }
+
+  it('starts outside voice and refuses to queue until the gateway joins a channel', async () => {
+    setup();
+    assert.equal(engine.getState().voiceChannel.connected, false);
+    await assert.rejects(engine.enqueue('lofi', 'Sam'), UserError);
+    engine.joinVoice('#music');
+    assert.deepEqual(engine.getState().voiceChannel.listeners, []);
+  });
+
+  it('plays, advances when the stream ends, and keeps history', async () => {
+    const { output } = setup();
+    engine.joinVoice('#music');
+    await engine.enqueue('lofi', 'Sam');
+    await engine.enqueue('synthwave', 'Maya');
+    assert.deepEqual(output.calls[0], ['play', 'Rain on the Window', { offset: 0, volume: 60 }]);
+
+    output.end();
+    assert.equal(engine.getState().currentTrack.title, 'Midnight Overpass');
+    assert.equal(engine.getState().historyCount, 1);
+
+    output.end();
+    assert.equal(engine.getState().activeSource, 'IDLE');
+    assert.deepEqual(output.calls.at(-1), ['stop']);
+  });
+
+  it('routes pause, resume, seek and volume to the stream', async () => {
+    const { output } = setup();
+    engine.joinVoice('#music');
+    await engine.enqueue('lofi', 'Sam');
+
+    engine.pause('Sam');
+    engine.resume('Sam');
+    engine.seek(42);
+    assert.deepEqual(output.calls.slice(1, 4), [['pause'], ['resume'], ['play', output.calls[0][1], { offset: 42, volume: 60 }]]);
+
+    engine.setVolume(30);
+    assert.deepEqual(output.calls.at(-1), ['setVolume', 30], 'volume changes at once, without restarting');
+
+    engine.pause('Sam');
+    engine.seek(10);
+    await tick();
+    // The restarted stream must not start playing while paused.
+    assert.deepEqual(output.calls.slice(-2), [['play', output.calls[0][1], { offset: 10, volume: 30 }], ['pause']]);
+  });
+
+  it('keeps the next track preloaded while a queue track plays, also after a skip', async () => {
+    const { output } = setup();
+    engine.joinVoice('#music');
+    await engine.enqueue('lofi', 'Sam');
+    await engine.enqueue('synthwave', 'Maya');
+    await engine.enqueue('house', 'Alex');
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.deepEqual(output.calls.filter((c) => c[0] === 'preload').at(-1), ['preload', 'Midnight Overpass']);
+
+    engine.skip('Sam');
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.deepEqual(output.calls.filter((c) => c[0] === 'preload').at(-1), ['preload', 'Golden Hour']);
+  });
+
+  it('skips a track whose stream fails and logs why', async () => {
+    const { output, eventBus } = setup();
+    engine.joinVoice('#music');
+    output.failNext = true;
+    await engine.enqueue('lofi', 'Sam');
+    await engine.enqueue('synthwave', 'Sam');
+    await tick();
+    assert.equal(engine.getState().currentTrack.title, 'Midnight Overpass');
+    assert.match(eventBus.logs.find((l) => l.level === 'error').message, /stream gone/);
+  });
+
+  it('disconnects the stream when leaving voice', () => {
+    const { output } = setup();
+    engine.joinVoice('#music');
+    engine.leaveVoice();
+    assert.deepEqual(output.calls.at(-1), ['disconnect']);
+  });
+
+  it('reports Spotify Connect as not available yet', () => {
+    setup();
+    assert.equal(engine.startSpotifyConnect().ok, false);
+    assert.equal(engine.toggleSpotifyJam().ok, false);
+  });
+});
+
+describe('Live adapter helpers', () => {
+  it('only passes YouTube links to yt-dlp; everything else is a search', () => {
+    assert.equal(targetFor('https://youtu.be/abc'), 'https://youtu.be/abc');
+    assert.equal(targetFor('https://music.youtube.com/watch?v=x'), 'https://music.youtube.com/watch?v=x');
+    assert.equal(targetFor('http://192.168.1.1/admin'), 'ytsearch5:http://192.168.1.1/admin');
+    assert.equal(targetFor('https://evil-youtube.com/x'), 'ytsearch5:https://evil-youtube.com/x');
+    assert.equal(targetFor('--exec rm'), 'ytsearch5:--exec rm');
+    assert.equal(isYouTubeUrl('file:///etc/passwd'), false);
+  });
+
+  it('recognizes Spotify tracks, albums and playlists in links and URIs', () => {
+    assert.deepEqual(spotifyRef('https://open.spotify.com/intl-nl/track/2cGxRwrMyEAp8dEbuZaVv6?si=x'), { type: 'track', id: '2cGxRwrMyEAp8dEbuZaVv6' });
+    assert.deepEqual(spotifyRef('spotify:album:4m2880jivSbbyEGAKfITCa'), { type: 'album', id: '4m2880jivSbbyEGAKfITCa' });
+    assert.deepEqual(spotifyRef('https://open.spotify.com/playlist/37i9dQZF1DX'), { type: 'playlist', id: '37i9dQZF1DX' });
+    assert.equal(spotifyRef('https://open.spotify.com/artist/xyz'), null);
+  });
+
+  it('reads tracks from a Spotify embed page and skips unplayable ones', () => {
+    const page = (entity) => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { state: { data: { entity } } } } })}</script>`;
+    const track = parseEmbed(page({ type: 'track', name: "Don't Stop Me Now", artists: [{ name: 'Queen' }], duration: 209000 }));
+    assert.deepEqual(track.items, [{ title: "Don't Stop Me Now", artist: 'Queen', duration: 209, query: "Queen Don't Stop Me Now" }]);
+
+    const list = parseEmbed(page({
+      type: 'playlist',
+      name: 'Mix',
+      trackList: [
+        { title: 'A', subtitle: 'X, Y', duration: 1000, isPlayable: true },
+        { title: 'B', subtitle: 'Z', duration: 2000, isPlayable: false },
+      ],
+    }));
+    assert.equal(list.name, 'Mix');
+    assert.deepEqual(list.items.map((i) => i.query), ['X A']);
+    assert.equal(parseEmbed('<html></html>'), null);
+  });
+
+  it('builds ffmpeg arguments: seek on input, 48 kHz stereo PCM out', () => {
+    const args = ffmpegArgs({ offset: 61.9 });
+    assert.equal(args[args.indexOf('-ss') + 1], '61');
+    assert.equal(args[args.indexOf('-i') + 1], 'pipe:0');
+    assert.deepEqual(args.slice(-7), ['-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1']);
+    const pcm = ffmpegArgs({ pcm: { format: 's16le', rate: 44100, channels: 2 } });
+    assert.equal(pcm.includes('-ss'), false);
+    assert.equal(pcm[pcm.indexOf('-ar') + 1], '44100');
+  });
+
+  it('waits for a start buffer, an ended stream, or the timeout', async () => {
+    const filling = new PassThrough({ highWaterMark: 1 << 20 });
+    let ready = false;
+    bufferReady(filling, 1000, 5000).then(() => (ready = true));
+    filling.write(Buffer.alloc(500));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(ready, false);
+    filling.write(Buffer.alloc(600));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(ready, true);
+
+    const short = new PassThrough();
+    short.end(Buffer.alloc(10));
+    short.resume();
+    await bufferReady(short, 1000, 5000); // a stream that ends early doesn't hang
+
+    const t = Date.now();
+    await bufferReady(new PassThrough(), 1000, 200);
+    assert.ok(Date.now() - t < 500);
+  });
+
+  it('registers the documented slash commands', () => {
+    assert.deepEqual(COMMANDS.map((c) => c.name), [
+      'play', 'skip', 'previous', 'pause', 'resume', 'seek', 'nowplaying', 'queue',
+      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'join', 'leave', 'help',
+    ]);
+  });
+
+  it('requires a bot token and guild id in production only', () => {
+    assert.deepEqual(configProblems(loadConfig({})), []);
+    assert.equal(configProblems(loadConfig({ FLEETSOUND_MODE: 'production' })).length, 2);
+    const ok = loadConfig({ FLEETSOUND_MODE: 'production', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: '123456789012345678' });
+    assert.deepEqual(configProblems(ok), []);
+  });
+});

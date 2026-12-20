@@ -1,0 +1,11 @@
+name: Idea
+description: Suggest something new or better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Describe what you want to do, and why. FleetSound stays small on purpose, so the problem matters more than the solution.
+    validations:
+      required: true

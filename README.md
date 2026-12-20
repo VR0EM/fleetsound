@@ -1,0 +1,199 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" width="84" height="84" alt="FleetSound logo">
+</p>
+
+<h1 align="center">FleetSound</h1>
+
+<p align="center">
+  <strong>Self-hosted music for your Discord server.</strong><br>
+  YouTube, Spotify links and Spotify Connect in one voice channel, with a live web remote.
+</p>
+
+<p align="center">
+  <a href="https://github.com/VR0EM/fleetsound/actions/workflows/ci.yml"><img src="https://github.com/VR0EM/fleetsound/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/VR0EM/fleetsound/releases"><img src="https://img.shields.io/github/v/release/VR0EM/fleetsound?color=14171c&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-14171c" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/docker-amd64%20%7C%20arm64-14171c" alt="Docker: amd64 and arm64">
+</p>
+
+<p align="center">
+  <a href="https://vr0em.github.io/fleetsound/">Website</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/assets/hero.png" alt="The FleetSound web remote: a live spectrum, the current song and the queue">
+</p>
+
+FleetSound is a music bot you run yourself, for one server of friends. Anyone in voice can `/play` a search, a YouTube link or a Spotify link; whoever has Spotify Premium can also play to FleetSound straight from the Spotify app. Everyone hears the same thing, in the same channel, and controls it from Discord or from a web remote they sign in to with Discord.
+
+It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, no database. About 50 to 100 MB of memory while it plays.
+
+## Highlights
+
+- **Plays what people paste.** YouTube searches, videos and playlists; Spotify tracks, albums and playlists (played via YouTube, so nobody's Spotify account is touched).
+- **A Spotify Connect speaker.** Pick FleetSound in the Spotify app, start a Jam, and the whole channel listens along.
+- **No gaps, instant skips.** The next song is always preloaded, and seeking is instant.
+- **The best sound Discord allows.** Opus at exactly your voice channel's bitrate.
+- **A web remote with a live spectrum.** The bars move with the music as it is played, measured on the server.
+- **Remembers.** The queue, volume and settings survive restarts and updates.
+- **Polite in chat.** One silent now-playing panel; mistakes are shown only to whoever made them.
+
+<br>
+
+<p align="center">
+  <img src="docs/assets/discord.png" alt="FleetSound in a Discord channel: a slash command and the now-playing panel with buttons">
+</p>
+
+<p align="center">
+  <img src="docs/assets/spotify.png" alt="Picking FleetSound as a Spotify Connect device; the voice channel listens along">
+</p>
+
+<p align="center">
+  <img src="docs/assets/web.png" alt="The web remote in light and dark">
+</p>
+
+## How it works
+
+<p align="center">
+  <img src="docs/assets/how.png" alt="Discord, the web remote and the Spotify app all drive FleetSound, which plays into one voice channel">
+</p>
+
+Discord commands, the web remote and the Spotify app all talk to one engine. It owns the voice channel and decides who plays: the queue, or Spotify Connect (`HANDOVER_POLICY` says what happens when both want to). Songs are fetched with `yt-dlp`, decoded by `ffmpeg` and encoded to Opus for Discord. More in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Quick start
+
+### Try it without Discord
+
+The simulation runs the whole thing with made-up songs, no Discord and no `npm install`. It needs **Node.js 22+**:
+
+```bash
+git clone https://github.com/VR0EM/fleetsound.git
+cd fleetsound
+npm start
+```
+
+Open <http://localhost:3080>, add songs, and try the Discord commands as `You`, `Alex`, `Sam` or `Maya` in the *Discord* tab.
+
+### Run the bot
+
+You need Docker and a Discord server where you can add bots.
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, add a **Bot** and copy its token.
+2. Copy your server id: enable Developer Mode in Discord, right-click the server, *Copy Server ID*.
+3. Configure and start:
+
+   ```bash
+   git clone https://github.com/VR0EM/fleetsound.git && cd fleetsound
+   cp .env.example .env    # set FLEETSOUND_MODE=production, DISCORD_BOT_TOKEN and DISCORD_GUILD_ID
+   docker compose up -d
+   ```
+
+4. Not in your server yet? `docker compose logs` shows an invite link with exactly the permissions FleetSound needs: view channels, send messages, embed links, connect and speak.
+
+Join a voice channel and type `/play`. The web remote is at `http://<your-server>:3080`.
+
+Compose pulls the prebuilt image for `amd64` or `arm64`; with local changes, `docker compose up -d --build` builds it instead. To update: `git pull && docker compose pull && docker compose up -d`. Everything worth keeping (queue, settings, Spotify login) lives in `./data`, which must be writable by uid 1000.
+
+<details>
+<summary><strong>Spotify Connect</strong> (optional, needs Spotify Premium)</summary>
+
+1. On first start, the web remote (*System* tab) and the log show a pairing link and code. Open it and approve; the login is kept, so this happens once.
+2. Bring FleetSound into a voice channel (`/join`), pick *FleetSound* under *Connect to a device* in the Spotify app, and press play.
+3. To let friends add songs, start a **Jam** in the Spotify app while it plays on FleetSound.
+
+The speaker is logged in to the account that paired it, so FleetSound never starts, skips or seeks it by itself: only the Spotify app does that. FleetSound may only pause it, to hand over to the queue or when it leaves the channel. For a fully separate speaker, pair it with a second Premium account: stop FleetSound, delete `data/spotify/state.json`, start again and approve with that account.
+
+</details>
+
+<details>
+<summary><strong>Sign in to the web remote with Discord</strong></summary>
+
+Only members of your server get in, and what they do shows under their server nickname.
+
+1. In the Developer Portal, under *OAuth2*, copy the **Client Secret** and add the redirect `<PUBLIC_URL>/auth/callback`, for example `https://music.example.com/auth/callback`.
+2. In `.env`, set `DISCORD_CLIENT_SECRET` and `PUBLIC_URL` (the address people open the remote at) and restart.
+
+Without them you can set `ACCESS_TOKEN` (one shared secret: open `/?token=…` once), or leave both empty on a private network. The token also keeps working next to Discord sign-in, for scripts (`Authorization: Bearer …`).
+
+To share the remote outside your home network without opening ports, put it behind a tunnel such as Cloudflare Tunnel or Tailscale Funnel, and use that address as `PUBLIC_URL`.
+
+</details>
+
+<details>
+<summary><strong>Better sound</strong></summary>
+
+FleetSound encodes at exactly the voice channel's bitrate. Raise it under *Edit Channel → Bitrate*: 96 kbps for everyone, more with server boosts. YouTube audio is around 128 to 160 kbps Opus to begin with; an optional `data/cookies.txt` (Netscape format) can help on servers that YouTube asks to sign in.
+
+</details>
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/play <search or link>` | Queue a song or playlist: search text, a YouTube link or a Spotify link (up to 100 songs) |
+| `/pause` · `/resume` | Pause or continue |
+| `/skip` · `/previous` | Next or previous song |
+| `/seek <1:30>` | Jump to a time in the song |
+| `/nowplaying` | What is playing, with progress |
+| `/queue` | What is up next |
+| `/shuffle` | Shuffle the queue |
+| `/loop [off · this song · the queue]` | Repeat the song or the queue |
+| `/remove <number>` · `/clear` | Remove one song, or all |
+| `/volume [0–100]` | Show or set the volume |
+| `/stop` | Stop playback; the queue stays |
+| `/join` · `/leave` | Bring FleetSound to your channel, or send it away |
+| `/help` | List the commands |
+
+The now-playing panel has buttons for previous, play/pause, skip, shuffle and repeat. FleetSound leaves on its own once its channel has been empty for `AUTO_DISCONNECT_SECONDS`.
+
+## Configuration
+
+All settings are environment variables, in `.env` next to `docker-compose.yml`. See [.env.example](.env.example).
+
+| Variable | Default | Description |
+|---|---|---|
+| `FLEETSOUND_MODE` | `simulation` | `simulation` (no Discord) or `production` (the real bot) |
+| `DISCORD_BOT_TOKEN` | | Bot token, required in production |
+| `DISCORD_GUILD_ID` | | The server FleetSound plays in, required in production |
+| `PORT` | `3080` | Port of the web remote and API |
+| `DISCORD_CLIENT_SECRET` | | OAuth2 client secret: turns on Discord sign-in |
+| `PUBLIC_URL` | | Where people open the web remote, e.g. `https://music.example.com` |
+| `ACCESS_TOKEN` | | A shared secret for the web remote and API; `/api/health` stays open |
+| `HANDOVER_POLICY` | `queue_priority` | When the queue and Spotify collide: `queue_priority`, `spotify_priority` or `strict_lock` |
+| `AUTO_DISCONNECT_SECONDS` | `300` | Seconds before leaving an empty voice channel (5–3600) |
+| `DEFAULT_VOLUME` | `75` | Volume on first start (0–100); after that the last volume is kept |
+| `STATE_PATH` | `/data/fleetsound.json` | Where the queue and settings are saved |
+| `YT_COOKIES_PATH` | `/data/cookies.txt` | Optional Netscape `cookies.txt` for yt-dlp |
+| `ENABLE_SPOTIFY_CONNECT` | `true` | Run the Spotify Connect speaker |
+| `SPOTIFY_DEVICE_NAME` | `FleetSound Discord Bot` | The name shown in the Spotify app |
+| `SPOTIFY_DATA_DIR` | `/data/spotify` | The speaker's login and audio pipe |
+
+## FAQ
+
+**Does it cost anything?** No. FleetSound, Discord bots and the libraries are free. Spotify Connect needs a Premium account; everything else works without.
+
+**Can it play in several servers?** No, on purpose: one bot per server of friends keeps it simple. Run a second container with another bot token for another server.
+
+**Live streams?** Not supported. Searches skip them, and songs over two hours, which keeps memory in check.
+
+**Is this allowed?** Streaming YouTube with `yt-dlp` and running an unofficial Spotify client are against the terms of service of YouTube and Spotify, and public music bots built this way have been shut down. FleetSound is meant for a private server among friends; you are responsible for how you use it.
+
+## Development
+
+```bash
+npm start     # the simulation on http://localhost:3080
+npm test      # node:test, no extra tools
+npm run dev   # restart on changes
+```
+
+The code is plain Node ES modules with three runtime dependencies (discord.js, @discordjs/voice, opusscript), loaded only in production, and a web remote without a build step. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it fits together; [CONTRIBUTING.md](CONTRIBUTING.md) how to help and how releases are made.
+
+## License
+
+[MIT](LICENSE). The bundled Plus Jakarta Sans font is under the [SIL Open Font License](public/fonts/OFL.txt). The Docker image also contains the unmodified release binary of [go-librespot](https://github.com/devgianlu/go-librespot) (GPL-3.0), which runs as a separate process. FleetSound is not affiliated with Discord, Spotify or YouTube.

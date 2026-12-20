@@ -1,0 +1,283 @@
+import { UserError } from '../core/errors.js';
+import { LOOP_MODES } from '../core/audioEngine.js';
+
+export const COMMAND_HELP = [
+  ['/play <search, link>', 'Queue a song or playlist (YouTube or Spotify)'],
+  ['/pause · /resume', 'Pause or continue'],
+  ['/skip · /previous', 'Next or previous song'],
+  ['/seek <1:30>', 'Jump to a time in the song'],
+  ['/nowplaying', 'What is playing, with progress'],
+  ['/queue', 'What is up next'],
+  ['/shuffle', 'Shuffle the queue'],
+  ['/loop [off|track|queue]', 'Repeat the song or the queue'],
+  ['/remove <number> · /clear', 'Remove one song, or all'],
+  ['/volume <0-100>', 'Show or set the volume'],
+  ['/stop', 'Stop (the queue stays)'],
+  ['/join · /leave', 'Bring FleetSound in, or send it away'],
+];
+
+const LOOP_LABEL = { off: 'Repeat off', track: 'Repeating this song', queue: 'Repeating the queue' };
+
+/** 75 → "1:15", 3725 → "1:02:05". */
+export function formatTime(seconds = 0) {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`;
+}
+
+/** "90", "1:30" or "1:02:03" → seconds, or null. */
+export function parseTime(text) {
+  if (!/^\d+(:\d{1,2}){0,2}$/.test(String(text).trim())) return null;
+  return String(text).trim().split(':').reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+/** A 16-step bar: "━━━━━●──────────". */
+export function progressBar(elapsed, duration, steps = 16) {
+  const at = duration ? Math.min(steps - 1, Math.floor((elapsed / duration) * steps)) : 0;
+  return '━'.repeat(at) + '●' + '─'.repeat(steps - at - 1);
+}
+
+/** Markdown-safe text: a title like "Song [Remix](x)" must not become a link of its own. */
+const escapeMarkdown = (text) => String(text).replace(/[\\[\]()*_~`|>]/g, '\\$&');
+const trackLink = (t) =>
+  /^https?:\/\/[^\s)]+$/.test(t.sourceUrl ?? '') ? `[${escapeMarkdown(t.title)}](${t.sourceUrl})` : escapeMarkdown(t.title);
+
+/**
+ * Turns slash-command text into engine calls. Shared by the simulator and the live gateway.
+ * Each result is { ok, reply, card }: `reply` is plain text (the simulator's chat), `card`
+ * a neutral description the live gateway renders as a Discord embed.
+ */
+export class DiscordAdapter {
+  constructor({ engine, eventBus }) {
+    this.engine = engine;
+    this.eventBus = eventBus;
+    this.messages = [
+      {
+        id: 'welcome',
+        author: 'FleetSound Bot',
+        isBot: true,
+        time: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+        text: 'Try /play lofi, /play <Spotify link>, /queue or /help.',
+      },
+    ];
+  }
+
+  getMessages() {
+    return this.messages;
+  }
+
+  #pushMessage(author, text, isBot = false) {
+    const msg = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      author,
+      isBot,
+      time: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+      text,
+    };
+    this.messages.push(msg);
+    if (this.messages.length > 40) this.messages.shift();
+    this.eventBus.emit('discord', this.messages);
+    return msg;
+  }
+
+  async handleCommand(user, rawCommand) {
+    const input = String(rawCommand || '').trim();
+    if (!input) return { ok: false, reply: 'Empty command.' };
+
+    this.#pushMessage(user, input, false);
+    const [cmdRaw, ...rest] = input.split(/\s+/);
+    const cmd = cmdRaw.toLowerCase();
+    const arg = rest.join(' ').trim();
+
+    let result;
+    try {
+      result = await this.#run(cmd, arg, user);
+    } catch (err) {
+      if (!(err instanceof UserError)) throw err;
+      result = { ok: false, reply: err.message };
+    }
+    result = { ok: true, ...result };
+
+    this.#pushMessage('FleetSound Bot', result.reply, true);
+    return result;
+  }
+
+  /** The card for what is playing now (also used by the live now-playing panel). */
+  nowPlayingCard(state = this.engine.getState(), { progress = true } = {}) {
+    const t = state.currentTrack;
+    if (!t) return null;
+    const spotify = state.activeSource === 'SPOTIFY_CONNECT';
+    const timing = progress
+      ? `\`${formatTime(t.elapsed)}\` ${progressBar(t.elapsed, t.duration)} \`${formatTime(t.duration)}\``
+      : `\`${formatTime(t.duration)}\``;
+    return {
+      title: state.isPlaying ? 'Now playing' : 'Paused',
+      description: `**${trackLink(t)}**\n${escapeMarkdown(t.artist)}\n\n${timing}`,
+      thumbnail: t.thumbnail,
+      accent: spotify ? 'spotify' : 'queue',
+      fields: [
+        { name: 'Requested by', value: escapeMarkdown(t.requestedBy), inline: true },
+        { name: 'Up next', value: state.queue[0] ? escapeMarkdown(state.queue[0].title) : (spotify ? 'Spotify decides' : 'Nothing'), inline: true },
+        { name: 'Volume', value: `${state.volume}%`, inline: true },
+      ],
+      footer: `${spotify ? 'Spotify Connect' : `${state.queue.length} in queue`} · ${LOOP_LABEL[state.loopMode]}`,
+    };
+  }
+
+  async #run(cmd, arg, user) {
+    const engine = this.engine;
+    const refused = (res) => ({ ok: false, reply: res.reason ?? 'That did not work.' });
+
+    switch (cmd) {
+      case '/play': {
+        if (!arg) return { ok: false, reply: 'Usage: /play <search, YouTube link or Spotify link>' };
+        const res = await engine.enqueue(arg, user, 'discord');
+        const [first] = res.added;
+        if (res.added.length > 1) {
+          return {
+            reply: `Queued ${res.added.length} tracks for ${user}.`,
+            card: {
+              title: `Added ${res.added.length} songs`,
+              description: res.added.slice(0, 5).map((t, i) => `${i + 1}. ${escapeMarkdown(t.title)} · ${escapeMarkdown(t.artist)}`).join('\n')
+                + (res.added.length > 5 ? `\n…and ${res.added.length - 5} more` : ''),
+              thumbnail: first.thumbnail,
+              footer: `Requested by ${user}`,
+            },
+          };
+        }
+        const position = engine.queue.findIndex((t) => t.id === first.id) + 1;
+        return {
+          reply: `Queued "${first.title}" (${first.streamInfo.bitrate}).`,
+          card: {
+            title: 'Added to queue',
+            description: `**${trackLink(first)}**\n${escapeMarkdown(first.artist)}`,
+            thumbnail: first.thumbnail,
+            fields: [
+              { name: 'Length', value: formatTime(first.duration), inline: true },
+              { name: 'Position', value: position ? String(position) : 'Playing now', inline: true },
+              { name: 'Requested by', value: user, inline: true },
+            ],
+          },
+        };
+      }
+
+      case '/skip': {
+        const res = engine.skip(user);
+        if (!res.ok) return refused(res);
+        if (res.pending) return { reply: `Skipped by ${user}.` };
+        return { reply: res.currentTrack ? `Skipped by ${user}. Now playing: ${res.currentTrack.title}.` : `Skipped by ${user}. Queue is now empty.` };
+      }
+
+      case '/previous':
+      case '/prev': {
+        const res = engine.previous(user);
+        return res.ok ? { reply: engine.currentTrack ? `Back to: ${engine.currentTrack.title}.` : 'Nothing to go back to.' } : refused(res);
+      }
+
+      case '/pause':
+      case '/resume': {
+        const playing = cmd === '/resume';
+        const res = playing ? engine.resume(user) : engine.pause(user);
+        if (!res.ok) return refused(res);
+        if (res.unchanged) return { reply: playing ? 'Already playing.' : 'Already paused.' };
+        return { reply: playing ? `Resumed by ${user}.` : `Paused by ${user}.` };
+      }
+
+      case '/seek': {
+        const seconds = parseTime(arg);
+        if (seconds === null) return { ok: false, reply: 'Usage: /seek <seconds or m:ss>, for example /seek 1:30' };
+        const res = engine.seek(seconds, user);
+        return res.ok ? { reply: `Jumped to ${formatTime(res.elapsed)}.` } : refused(res);
+      }
+
+      case '/stop': {
+        engine.stop(user);
+        return { reply: `Playback stopped by ${user}.` };
+      }
+
+      case '/volume': {
+        const num = Number(arg);
+        if (!arg || Number.isNaN(num)) return { reply: `Current volume: ${engine.volume}%. Usage: /volume <0-100>.` };
+        return { reply: `Volume set to ${engine.setVolume(num, user).volume}% by ${user}.` };
+      }
+
+      case '/shuffle': {
+        if (engine.queue.length < 2) return { ok: false, reply: 'There is nothing to shuffle yet.' };
+        engine.shuffleQueue(user);
+        return { reply: `Shuffled ${engine.queue.length} songs.` };
+      }
+
+      case '/loop': {
+        const mode = arg ? arg.toLowerCase() : undefined;
+        if (mode && !LOOP_MODES.includes(mode)) return { ok: false, reply: 'Usage: /loop [off|track|queue]' };
+        const res = engine.setLoop(mode, user);
+        return { reply: `${LOOP_LABEL[res.loopMode]}.` };
+      }
+
+      case '/remove': {
+        const position = Number(arg);
+        if (!Number.isInteger(position) || position < 1) return { ok: false, reply: 'Usage: /remove <number from /queue>' };
+        const res = engine.removeAt(position, user);
+        return res.ok ? { reply: `Removed "${res.removed.title}".` } : refused(res);
+      }
+
+      case '/clear': {
+        const res = engine.clearQueue(user);
+        return { reply: res.removed ? `Cleared ${res.removed} songs from the queue.` : 'The queue was already empty.' };
+      }
+
+      case '/nowplaying':
+      case '/np': {
+        const state = engine.getState();
+        const card = this.nowPlayingCard(state);
+        if (!card) return { reply: 'Nothing is playing. Use /play to start.' };
+        const t = state.currentTrack;
+        return { reply: `Now playing: ${t.title} (${formatTime(t.elapsed)} / ${formatTime(t.duration)}).`, card };
+      }
+
+      case '/queue': {
+        const state = engine.getState();
+        if (!state.currentTrack && state.queue.length === 0) return { reply: 'Queue is empty. Use /play <query> to add a track.' };
+        const shown = state.queue.slice(0, 10);
+        const total = state.queue.reduce((sum, t) => sum + (t.duration || 0), 0);
+        const now = state.currentTrack ? `**Now:** ${trackLink(state.currentTrack)} · ${escapeMarkdown(state.currentTrack.artist)}` : '**Now:** nothing';
+        const next = shown.map((t, i) => `\`${i + 1}.\` ${escapeMarkdown(t.title)} · ${escapeMarkdown(t.artist)} \`${formatTime(t.duration)}\``).join('\n');
+        return {
+          reply: `Now playing: ${state.currentTrack?.title ?? 'None'}\n${shown.map((t, i) => `${i + 1}. ${t.title} (${t.requestedBy})`).join('\n') || 'No upcoming tracks.'}`,
+          card: {
+            title: 'Queue',
+            description: `${now}\n\n${next || 'Nothing up next.'}${state.queue.length > 10 ? `\n…and ${state.queue.length - 10} more` : ''}`,
+            footer: `${state.queue.length} songs · ${formatTime(total)} · ${LOOP_LABEL[state.loopMode]}`,
+          },
+        };
+      }
+
+      case '/jam': {
+        const res = engine.toggleSpotifyJam(user);
+        if (!res.ok) return refused(res);
+        return { reply: res.jamActive ? `Spotify Jam started: ${res.jamUrl}` : 'Spotify Jam ended.' };
+      }
+
+      case '/join': {
+        engine.joinVoice(arg || '#music-lounge');
+        return { reply: `Joined ${engine.voiceChannel.name}.` };
+      }
+
+      case '/leave': {
+        engine.leaveVoice(`/leave by ${user}`);
+        return { reply: `Left voice channel (${user}).` };
+      }
+
+      case '/help':
+        return {
+          reply: `Commands: ${COMMAND_HELP.map(([c]) => c).join(', ')}`,
+          card: { title: 'FleetSound commands', description: COMMAND_HELP.map(([c, d]) => `\`${c}\` ${d}`).join('\n') },
+        };
+
+      default:
+        return { ok: false, reply: `Unknown command "${cmd}". Type /help for available commands.` };
+    }
+  }
+}
