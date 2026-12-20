@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      discord:
+        patterns: ['discord.js', '@discordjs/*']
+    ignore:
+      # prism-media, used by @discordjs/voice, needs opusscript 0.0.x.
+      - dependency-name: opusscript
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Stay on Node 22 until a new major is tested on purpose.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

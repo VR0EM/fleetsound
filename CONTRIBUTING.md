@@ -36,3 +36,9 @@ To work on the real bot, run `npm install` and install `ffmpeg` and `yt-dlp`, or
 2. Commit, then tag and push: `git tag v1.2.0 && git push origin v1.2.0`.
 
 The release workflow tests the tag, publishes `ghcr.io/<owner>/fleetsound:<version>` and `:latest` for `amd64` and `arm64`, and creates a GitHub release with the changelog notes.
+
+## Maintenance
+
+- Every Monday a workflow checks for a new yt-dlp release and opens a pull request with its version and checksum. YouTube changes often, so these are worth shipping soon.
+- Dependabot proposes updates for the npm packages, the GitHub Actions and the Node base image.
+- Changes reach `main` through pull requests that pass CI.
