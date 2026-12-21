@@ -87,12 +87,13 @@ function updateWaveformProgress(ratio) {
 function receiveLevels(levels) {
   const now = performance.now();
   liveFrames.push({ t: now, levels });
-  while (liveFrames.length && now - liveFrames[0].t > 2000) liveFrames.shift();
+  while (liveFrames.length && now - liveFrames[0].t > 8000) liveFrames.shift();
 }
 
 /** The measured levels people are hearing right now, or null. */
 function liveLevels(now) {
-  const due = now - LIVE_DELAY_MS;
+  // Listening here? Then the bars follow this browser's audio, which runs further behind.
+  const due = now - (listenAudio ? listenDelayMs() : LIVE_DELAY_MS);
   let frame = null;
   for (const f of liveFrames) {
     if (f.t > due) break;
@@ -145,6 +146,68 @@ function drawBars(now) {
   requestAnimationFrame(drawBars);
 }
 
+// --- Listen along ---------------------------------------------------------------------
+// The server sends the same audio as Discord gets as an MP3 stream, for whoever can't
+// be in the voice channel. The phone's lock screen shows the song.
+let listenAudio = null;
+let latestListen = null; // { available, listeners } from the server
+
+/** How far this browser plays behind the server: what it has buffered but not played yet. */
+function listenDelayMs() {
+  const { buffered, currentTime } = listenAudio;
+  const ahead = buffered.length ? buffered.end(buffered.length - 1) - currentTime : 0;
+  return Math.max(0, ahead) * 1000 + 100;
+}
+
+function setListening(on) {
+  if (on && !listenAudio) {
+    const audio = new Audio('/api/listen');
+    listenAudio = audio;
+    audio.addEventListener('error', () => listenAudio === audio && setListening(false));
+    audio.play().catch(() => listenAudio === audio && setListening(false));
+    renderMediaSession.key = null;
+    renderMediaSession(latestState?.currentTrack);
+  } else if (!on && listenAudio) {
+    const audio = listenAudio;
+    listenAudio = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load(); // closes the connection
+  }
+  renderListen();
+}
+
+function renderListen(listen = latestListen) {
+  latestListen = listen;
+  const btn = el('listenBtn');
+  btn.hidden = !listen?.available;
+  btn.classList.toggle('listening', Boolean(listenAudio));
+  btn.setAttribute('aria-pressed', String(Boolean(listenAudio)));
+  const others = (listen?.listeners ?? 0) - (listenAudio ? 1 : 0);
+  btn.title = `${listenAudio ? 'Stop listening' : 'Listen along in this browser'}${others > 0 ? ` · ${others} listening` : ''}`;
+}
+
+function renderMediaSession(track) {
+  if (!listenAudio || !('mediaSession' in navigator)) return;
+  const key = track ? track.id : '';
+  if (renderMediaSession.key === key) return;
+  renderMediaSession.key = key;
+  navigator.mediaSession.metadata = track
+    ? new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      album: 'FleetSound',
+      artwork: /^(https:\/\/|\/covers\/)/.test(track.thumbnail ?? '') ? [{ src: track.thumbnail }] : [],
+    })
+    : null;
+}
+
+el('listenBtn').addEventListener('click', () => setListening(!listenAudio));
+if ('mediaSession' in navigator) {
+  navigator.mediaSession.setActionHandler('pause', () => setListening(false));
+  navigator.mediaSession.setActionHandler('stop', () => setListening(false));
+}
+
 // --- Artwork and ambient glow ---------------------------------------------------------
 let artworkUrl = null;
 let ambientIndex = 0;
@@ -192,6 +255,7 @@ function renderEngine(engine) {
   }
 
   renderArtwork(track?.thumbnail);
+  renderMediaSession(track);
 
   const ratio = track && track.duration ? Math.min(1, track.elapsed / track.duration) : 0;
   updateWaveformProgress(ratio);
@@ -630,6 +694,81 @@ el('toggleEmptyBtn').addEventListener('click', () => {
   apiPost('/api/voice/listeners', { listeners: next });
 });
 
+// --- Soundboard -------------------------------------------------------------------------
+function soundStatus(text) {
+  el('soundStatus').textContent = text;
+}
+
+function renderSounds(names = []) {
+  el('soundCount').textContent = names.length;
+  el('soundGrid').innerHTML = names.length
+    ? names.map((n) => {
+      const name = escapeHtml(n);
+      return `<div class="sound"><button class="sound-btn" type="button" data-sound="${name}" title="Play ${name}">${name}</button>`
+        + `<button class="sound-remove" type="button" data-remove="${name}" aria-label="Remove ${name}" title="Remove">×</button></div>`;
+    }).join('')
+    : '<p class="sound-empty">No sounds yet. Add a short clip: anything up to 15 seconds.</p>';
+}
+
+function flashSound({ name, by }) {
+  soundStatus(`${by} played ${name}`);
+  const btn = [...document.querySelectorAll('.sound-btn')].find((b) => b.dataset.sound === name);
+  if (!btn) return;
+  btn.classList.add('playing');
+  setTimeout(() => btn.classList.remove('playing'), 700);
+}
+
+async function uploadSound(file) {
+  if (!file) return;
+  const typed = el('soundName').value.trim();
+  const name = (typed || file.name.replace(/\.[^.]+$/, '')).replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 32);
+  soundStatus(`Adding ${name}…`);
+  let data = {};
+  try {
+    const res = await fetch(`/api/sounds/upload?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'audio/mpeg' },
+      body: file,
+    });
+    if (res.status === 401) location.assign('/');
+    data = await res.json().catch(() => ({}));
+    if (!res.ok) data.ok = false;
+  } catch {
+    data = { ok: false, error: 'Connection lost. Try again in a moment.' };
+  }
+  soundStatus(data.ok ? `Added ${data.name}.` : data.error || 'That did not work.');
+  if (data.ok) el('soundName').value = '';
+}
+
+el('soundAdd').addEventListener('click', () => el('soundFile').click());
+el('soundFile').addEventListener('change', (e) => {
+  uploadSound(e.target.files[0]);
+  e.target.value = '';
+});
+el('soundStop').addEventListener('click', () => apiPost('/api/sounds/stop'));
+el('soundGrid').addEventListener('click', async (e) => {
+  const play = e.target.closest('[data-sound]');
+  const remove = e.target.closest('[data-remove]');
+  if (play) {
+    const res = await apiPost('/api/sounds/play', { name: play.dataset.sound });
+    if (!res.ok) soundStatus(res.error);
+  } else if (remove && confirm(`Remove the sound "${remove.dataset.remove}"?`)) {
+    const res = await apiPost('/api/sounds/remove', { name: remove.dataset.remove });
+    if (!res.ok) soundStatus(res.error || res.reason);
+  }
+});
+const soundView = el('view-sounds');
+soundView.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  soundView.classList.add('dragging');
+});
+soundView.addEventListener('dragleave', () => soundView.classList.remove('dragging'));
+soundView.addEventListener('drop', (e) => {
+  e.preventDefault();
+  soundView.classList.remove('dragging');
+  uploadSound(e.dataTransfer.files[0]);
+});
+
 // Initial waveform & SSE stream
 buildWaveform('idle');
 requestAnimationFrame(drawBars);
@@ -660,6 +799,8 @@ function connectEvents() {
   on('snapshot', (snap) => {
     retryDelay = 1000;
     renderViewer(snap.viewer);
+    renderListen(snap.listen);
+    renderSounds(snap.sounds);
     el('version').textContent = snap.version ? `v${snap.version}` : '';
     renderEngine(snap.engine);
     renderDiscordMessages(snap.discordMessages);
@@ -667,6 +808,9 @@ function connectEvents() {
   });
   on('state', renderEngine);
   on('levels', receiveLevels);
+  on('sounds', renderSounds);
+  on('sound', flashSound);
+  on('listeners', (listeners) => renderListen({ ...latestListen, listeners }));
   on('discord', renderDiscordMessages);
   on('log', prependLog);
   events.addEventListener('error', () => {

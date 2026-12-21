@@ -26,6 +26,8 @@ export function loadConfig(env = process.env) {
     publicUrl: env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     // The queue and settings, kept across restarts (production only).
     statePath: env.STATE_PATH || '/data/fleetsound.json',
+    // The soundboard's sounds (production only).
+    soundsDir: env.SOUNDS_DIR || '/data/sounds',
   };
 }
 

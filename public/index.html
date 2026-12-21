@@ -75,6 +75,13 @@
           <h1 class="track-title" id="npTitle">Nothing playing</h1>
           <p class="track-artist" id="npArtist">Add a track to get started</p>
         </div>
+        <button class="icon-btn" id="listenBtn" type="button" title="Listen along in this browser" aria-label="Listen along in this browser" aria-pressed="false" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+            <rect x="3" y="14" width="4.5" height="6.5" rx="1.6" />
+            <rect x="16.5" y="14" width="4.5" height="6.5" rx="1.6" />
+          </svg>
+        </button>
         <button class="icon-btn" id="quickSpotifyBtn" data-sim-only type="button" title="Toggle Spotify Connect" aria-label="Spotify Connect">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="9" />
@@ -166,6 +173,9 @@
         <button class="tab active" role="tab" aria-selected="true" data-tab="queue" type="button">
           Queue <span class="tab-count" id="queueCount">0</span>
         </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="sounds" type="button">
+          Sounds <span class="tab-count" id="soundCount">0</span>
+        </button>
         <button class="tab" role="tab" aria-selected="false" data-tab="discord" type="button">
           Discord
         </button>
@@ -193,6 +203,18 @@
 
         <p class="visually-hidden" id="queueStatus" aria-live="polite"></p>
         <ul class="queue-list" id="queueList"></ul>
+      </div>
+
+      <!-- SOUNDBOARD -->
+      <div class="tab-view" id="view-sounds" role="tabpanel">
+        <div class="inline-form">
+          <input type="text" id="soundName" maxlength="32" aria-label="Name for a new sound" placeholder="Name a new sound, or drop a file here" autocomplete="off" />
+          <input type="file" id="soundFile" accept="audio/*,video/*" hidden />
+          <button type="button" class="btn-subtle" id="soundAdd">Add file</button>
+        </div>
+        <p class="sound-status" id="soundStatus" aria-live="polite"></p>
+        <div class="sound-grid" id="soundGrid"></div>
+        <div class="sound-footer"><button type="button" class="btn-subtle" id="soundStop">Stop sounds</button></div>
       </div>
 
       <!-- TAB 2: DISCORD MULTI-USER SIMULATOR -->

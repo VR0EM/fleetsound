@@ -7,3 +7,4 @@ docs/
 test/
 *.log
 .DS_Store
+notes/

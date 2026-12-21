@@ -78,6 +78,22 @@ describe('HTTP API', () => {
     assert.equal((await ctx.post('/api/nope', {})).status, 404);
   });
 
+  it('runs the soundboard: upload, play, remove', async () => {
+    const upload = (name, body, type = 'audio/mpeg') =>
+      fetch(`${ctx.base}/api/sounds/upload?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': type }, body });
+    assert.equal((await upload('bruh', 'x', 'text/plain')).status, 415, 'a cross-site form cannot upload');
+    assert.equal((await upload('bruh', Buffer.alloc(5 * 1024 * 1024 + 1))).status, 413);
+    assert.equal((await upload('../bruh', 'x')).status, 400);
+    assert.deepEqual(await upload('Bruh', 'x').then((r) => r.json()), { ok: true, name: 'bruh' });
+
+    await ctx.post('/api/voice/connection', { connected: true });
+    assert.equal((await ctx.post('/api/sounds/play', { name: 'bruh' }).then((r) => r.json())).ok, true);
+    assert.equal((await ctx.post('/api/sounds/play', { name: 'nope' })).status, 400);
+    assert.equal((await ctx.post('/api/sounds/remove', { name: 'bruh' }).then((r) => r.json())).ok, true);
+    const state = await fetch(`${ctx.base}/api/state`).then((r) => r.json());
+    assert.ok(!state.sounds.includes('bruh'));
+  });
+
   it('streams a snapshot over SSE', async () => {
     const controller = new AbortController();
     const res = await fetch(`${ctx.base}/api/events`, { signal: controller.signal });

@@ -1,0 +1,173 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+import { UserError } from './core/errors.js';
+
+/**
+ * The soundboard: short sounds anyone signed in can upload and play over the music.
+ * Uploads are cut to 15 seconds and loudness-normalised, so no sound is much louder
+ * than another, and stored as Opus files in SOUNDS_DIR.
+ */
+
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_SECONDS = 15;
+const MAX_SOUNDS = 100;
+const COOLDOWN_MS = 1000; // per person: friends, but still
+
+/** "Sad Trombone " → "sad trombone"; letters, digits, spaces, - and _ only. */
+export function soundName(value) {
+  const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+  if (!/^[\p{L}\p{N} _-]{1,32}$/u.test(name)) {
+    throw new UserError('A sound name is 1 to 32 letters, digits, spaces, - or _.');
+  }
+  return name;
+}
+
+/** Sounds as files in a folder. */
+export class SoundLibrary {
+  #names = [];
+
+  constructor({ dir, ffmpegPath = 'ffmpeg', eventBus }) {
+    this.dir = dir;
+    this.ffmpegPath = ffmpegPath;
+    this.eventBus = eventBus;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      this.#names = fs.readdirSync(dir).filter((f) => f.endsWith('.ogg')).map((f) => f.slice(0, -4)).sort();
+    } catch (err) {
+      eventBus?.log('sounds', `Could not open ${dir}: ${err.message}`, 'warn');
+    }
+  }
+
+  list() {
+    return [...this.#names];
+  }
+
+  path(name) {
+    return this.#names.includes(name) ? path.join(this.dir, `${name}.ogg`) : null;
+  }
+
+  async add(rawName, data) {
+    const name = soundName(rawName);
+    if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
+      throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
+    }
+    const upload = path.join(this.dir, `.upload-${Date.now()}`);
+    const out = path.join(this.dir, `.${name}.ogg`);
+    fs.writeFileSync(upload, data);
+    try {
+      await this.#transcode(upload, out);
+      fs.renameSync(out, path.join(this.dir, `${name}.ogg`));
+    } finally {
+      fs.rmSync(upload, { force: true });
+      fs.rmSync(out, { force: true });
+    }
+    if (!this.#names.includes(name)) this.#names = [...this.#names, name].sort();
+    return name;
+  }
+
+  remove(name) {
+    const file = this.path(name);
+    if (!file) return false;
+    fs.rmSync(file, { force: true });
+    this.#names = this.#names.filter((n) => n !== name);
+    return true;
+  }
+
+  #transcode(input, output) {
+    const args = [
+      '-loglevel', 'error', '-y', '-i', input, '-t', String(MAX_SECONDS), '-vn',
+      '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', '-ac', '2',
+      '-c:a', 'libopus', '-b:a', '128k', output,
+    ];
+    return new Promise((resolve, reject) => {
+      const ffmpeg = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      let errors = '';
+      ffmpeg.stderr.on('data', (chunk) => { errors += chunk; });
+      ffmpeg.on('error', (err) => reject(new Error(`ffmpeg failed to start: ${err.message}`)));
+      ffmpeg.on('close', (code) => {
+        if (code === 0 && fs.statSync(output, { throwIfNoEntry: false })?.size) return resolve();
+        this.eventBus?.log('sounds', `Could not read an upload: ${errors.trim().slice(0, 200)}`, 'warn');
+        reject(new UserError('That file is not audio FleetSound can read.'));
+      });
+    });
+  }
+}
+
+/** The simulation's soundboard: made-up names, nothing on disk. */
+export class SimSoundLibrary {
+  #names = ['airhorn', 'applause', 'drumroll', 'rimshot', 'sad trombone', 'wow'];
+
+  list() {
+    return [...this.#names];
+  }
+
+  path(name) {
+    return this.#names.includes(name) ? `sim:${name}` : null;
+  }
+
+  async add(rawName) {
+    const name = soundName(rawName);
+    if (!this.#names.includes(name)) this.#names = [...this.#names, name].sort();
+    return name;
+  }
+
+  remove(name) {
+    const had = this.#names.includes(name);
+    this.#names = this.#names.filter((n) => n !== name);
+    return had;
+  }
+}
+
+/** Plays sounds into the voice channel, and tells everyone who played what. */
+export class Soundboard {
+  #lastPlay = new Map(); // person → time
+
+  constructor({ library, output = null, engine, eventBus, now = Date.now }) {
+    this.library = library;
+    this.output = output;
+    this.engine = engine;
+    this.eventBus = eventBus;
+    this.now = now;
+  }
+
+  list() {
+    return this.library.list();
+  }
+
+  play(rawName, by) {
+    const name = soundName(rawName);
+    const file = this.library.path(name);
+    if (!file) throw new UserError(`There is no sound called "${name}".`);
+    if (!this.engine.voiceChannel.connected) throw new UserError('FleetSound is not in a voice channel. Use /join first.');
+    const last = this.#lastPlay.get(by) ?? 0;
+    if (this.now() - last < COOLDOWN_MS) throw new UserError('Easy: one sound a second.');
+    this.#lastPlay.set(by, this.now());
+    this.output?.playSound(file);
+    this.eventBus.log('sounds', `${by} played "${name}".`, 'info');
+    this.eventBus.emit('sound', { name, by });
+    return { ok: true, name };
+  }
+
+  stop(by) {
+    this.output?.stopSounds();
+    this.eventBus.log('sounds', `Sounds stopped by ${by}.`, 'info');
+    return { ok: true };
+  }
+
+  async add(rawName, data, by) {
+    const name = await this.library.add(rawName, data);
+    this.eventBus.log('sounds', `${by} added the sound "${name}".`, 'success');
+    this.eventBus.emit('sounds', this.list());
+    return { ok: true, name };
+  }
+
+  remove(rawName, by) {
+    const name = soundName(rawName);
+    if (!this.library.remove(name)) return { ok: false, reason: `There is no sound called "${name}".` };
+    this.eventBus.log('sounds', `${by} removed the sound "${name}".`, 'warn');
+    this.eventBus.emit('sounds', this.list());
+    return { ok: true };
+  }
+}

@@ -14,6 +14,9 @@ export const COMMAND_HELP = [
   ['/volume <0-100>', 'Show or set the volume'],
   ['/stop', 'Stop (the queue stays)'],
   ['/join · /leave', 'Bring FleetSound in, or send it away'],
+  ['/sound <name>', 'Play a soundboard sound over the music'],
+  ['/soundboard', 'Post the soundboard as buttons'],
+  ['/recap', 'The last seven days in music'],
 ];
 
 const LOOP_LABEL = { off: 'Repeat off', track: 'Repeating this song', queue: 'Repeating the queue' };
@@ -39,6 +42,15 @@ export function progressBar(elapsed, duration, steps = 16) {
   return '━'.repeat(at) + '●' + '─'.repeat(steps - at - 1);
 }
 
+/** A recap as one line of plain text, for the simulator's chat. */
+function recapText(recap) {
+  const head = recap.kind === 'session' ? "That's a wrap" : 'This week';
+  const dj = recap.topDj ? ` Top DJ: ${recap.topDj.name} (${recap.topDj.count}).` : '';
+  const repeat = recap.onRepeat ? ` On repeat: ${recap.onRepeat.title} (${recap.onRepeat.count}×).` : '';
+  const skips = recap.skipped ? ` Skipped: ${recap.skipped}.` : '';
+  return `${head}: ${recap.songs} ${recap.songs === 1 ? 'song' : 'songs'}, ${formatTime(recap.seconds)}.${dj}${repeat}${skips}`;
+}
+
 /** Markdown-safe text: a title like "Song [Remix](x)" must not become a link of its own. */
 const escapeMarkdown = (text) => String(text).replace(/[\\[\]()*_~`|>]/g, '\\$&');
 const trackLink = (t) =>
@@ -50,9 +62,15 @@ const trackLink = (t) =>
  * a neutral description the live gateway renders as a Discord embed.
  */
 export class DiscordAdapter {
-  constructor({ engine, eventBus }) {
+  constructor({ engine, eventBus, diary = null, soundboard = null }) {
     this.engine = engine;
     this.eventBus = eventBus;
+    this.diary = diary;
+    this.soundboard = soundboard;
+    // A session's recap also shows in the Web UI's Discord feed.
+    eventBus.subscribe((event, recap) => {
+      if (event === 'recap') this.#pushMessage('FleetSound Bot', recapText(recap), true);
+    });
     this.messages = [
       {
         id: 'welcome',
@@ -123,6 +141,28 @@ export class DiscordAdapter {
         { name: 'Volume', value: `${state.volume}%`, inline: true },
       ],
       footer: `${spotify ? 'Spotify Connect' : `${state.queue.length} in queue`} · ${LOOP_LABEL[state.loopMode]}`,
+    };
+  }
+
+  /** The card for a recap: a session's set when FleetSound leaves, or /recap's week. */
+  recapCard(recap) {
+    const session = recap.kind === 'session';
+    const shown = session ? recap.setlist.slice(0, 10) : [];
+    const setlist = shown.map((t, i) => `\`${i + 1}.\` ${escapeMarkdown(t.title)} · ${escapeMarkdown(t.artist)}`).join('\n');
+    const more = recap.setlist.length > shown.length && session ? `\n…and ${recap.setlist.length - shown.length} more` : '';
+    const fields = [];
+    if (recap.topDj) fields.push({ name: 'Top DJ', value: `${escapeMarkdown(recap.topDj.name)} · ${recap.topDj.count} ${recap.topDj.count === 1 ? 'song' : 'songs'}`, inline: true });
+    if (recap.onRepeat) fields.push({ name: 'On repeat', value: `${escapeMarkdown(recap.onRepeat.title)} · ${recap.onRepeat.count}×`, inline: true });
+    if (recap.skipped) {
+      const quickest = recap.quickestSkip ? `\nquickest: ${escapeMarkdown(recap.quickestSkip.title)} after ${formatTime(recap.quickestSkip.played)}` : '';
+      fields.push({ name: 'Skipped', value: `${recap.skipped} ${recap.skipped === 1 ? 'song' : 'songs'}${quickest}`, inline: true });
+    }
+    const where = session && recap.channel ? ` in ${escapeMarkdown(recap.channel)}` : '';
+    return {
+      title: session ? "That's a wrap" : 'This week on FleetSound',
+      description: `**${recap.songs} ${recap.songs === 1 ? 'song' : 'songs'} · ${formatTime(recap.seconds)}**${where}${setlist ? `\n\n${setlist}${more}` : ''}`,
+      fields,
+      footer: session ? '/recap shows the whole week' : 'The last seven days',
     };
   }
 
@@ -268,6 +308,30 @@ export class DiscordAdapter {
       case '/leave': {
         engine.leaveVoice(`/leave by ${user}`);
         return { reply: `Left voice channel (${user}).` };
+      }
+
+      case '/sound': {
+        if (!this.soundboard) return { ok: false, reply: 'There is no soundboard here.' };
+        if (!arg) return { ok: false, reply: `Usage: /sound <name>. Sounds: ${this.soundboard.list().join(', ') || 'none yet (add them in the Web UI)'}.` };
+        const res = this.soundboard.play(arg, user);
+        return { reply: `${user} played "${res.name}".` };
+      }
+
+      case '/soundboard': {
+        const names = this.soundboard?.list() ?? [];
+        if (!names.length) return { reply: 'The soundboard is empty. Add sounds in the Web UI.' };
+        const shown = names.slice(0, 25); // Discord shows at most 25 buttons
+        return {
+          reply: `Soundboard: ${shown.join(', ')}`,
+          card: { title: 'Soundboard', footer: names.length > shown.length ? `${shown.length} of ${names.length} sounds · /sound plays any of them` : 'Tap to play over the music' },
+          sounds: shown,
+        };
+      }
+
+      case '/recap': {
+        const week = this.diary?.week();
+        if (!week?.songs) return { reply: 'Nothing played in the last seven days yet.' };
+        return { reply: recapText(week), card: this.recapCard(week) };
       }
 
       case '/help':

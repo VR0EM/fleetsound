@@ -85,9 +85,11 @@ export class Meter extends Transform {
   #filled = 0;
   #rest = Buffer.alloc(0); // half a frame left over between chunks
 
-  constructor(onLevels) {
-    super();
+  /** onAudio, if given, also gets every chunk as it passes (the browser listen stream). */
+  constructor(onLevels, onAudio = null) {
+    super({ highWaterMark: 3840 }); // 20 ms: keeps the bars, sounds and pauses close to what is heard
     this.onLevels = onLevels;
+    this.onAudio = onAudio;
   }
 
   _transform(chunk, _encoding, done) {
@@ -105,6 +107,11 @@ export class Meter extends Transform {
       }
     }
     this.#rest = data.subarray(frames * 4);
+    try {
+      this.onAudio?.(chunk);
+    } catch {
+      // nor the listen stream
+    }
     done(null, chunk);
   }
 }

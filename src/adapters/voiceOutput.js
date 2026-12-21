@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { PassThrough } from 'node:stream';
+import { PassThrough, getDefaultHighWaterMark, setDefaultHighWaterMark } from 'node:stream';
 
 import {
   AudioPlayerStatus,
@@ -12,14 +12,16 @@ import {
   joinVoiceChannel,
 } from '@discordjs/voice';
 
+import { Broadcast } from './broadcast.js';
 import { Download } from './download.js';
 import { Meter } from './meter.js';
+import { FRAME_BYTES, Mixer } from './mixer.js';
 import { PCM } from './spotifyConnect.js';
 
 /**
  * ffmpeg reads stdin (yt-dlp's download, or raw PCM from Spotify Connect), applies the
- * seek, and emits 48 kHz stereo PCM. Volume is applied in Node (inline, so changing it is
- * instant) and @discordjs/voice encodes Opus with opusscript (WebAssembly, no build step).
+ * seek, and emits 48 kHz stereo PCM. The mixer applies the volume and lays soundboard
+ * sounds on top; @discordjs/voice encodes Opus with opusscript (WebAssembly, no build step).
  */
 export function ffmpegArgs({ offset = 0, pcm = null } = {}) {
   const input = pcm
@@ -80,16 +82,34 @@ export function setOpusBitrate(resource, bitrate) {
   opus?.encoderCTL?.(OPUS_SET_BITRATE, Math.max(16_000, Math.min(510_000, bitrate)));
 }
 
-// Frames (20 ms) without audio before the player gives up: 5 s of network trouble for a
-// queue track; never for Spotify, which simply sends nothing while it is paused.
-const QUEUE_MISSED_FRAMES = 250;
+/**
+ * @discordjs/voice's Opus encoder keeps its stream defaults: about 0.7 s of audio waiting
+ * behind the mixer, so a sound would come in late over music. Its streams are made with
+ * small buffers instead (three packets out, two frames in): about 0.1 s.
+ */
+function withSmallBuffers(make) {
+  const defaults = [getDefaultHighWaterMark(true), getDefaultHighWaterMark(false)];
+  setDefaultHighWaterMark(true, 3);
+  setDefaultHighWaterMark(false, FRAME_BYTES * 2);
+  try {
+    return make();
+  } finally {
+    setDefaultHighWaterMark(true, defaults[0]);
+    setDefaultHighWaterMark(false, defaults[1]);
+  }
+}
 
-/** Plays into one Discord voice channel: yt-dlp | ffmpeg, or Spotify Connect PCM | ffmpeg. */
+/**
+ * Plays into one Discord voice channel. One mixer stream plays for as long as FleetSound
+ * runs: the music (yt-dlp | ffmpeg, or Spotify Connect PCM | ffmpeg) goes into it, and
+ * soundboard sounds are mixed on top.
+ */
 export class VoiceOutput {
   live = true;
   #connection = null;
+  #mixer = null;
   #resource = null;
-  #processes = []; // the ffmpeg of the current stream
+  #processes = []; // the ffmpeg of the current music
   #spotify = null; // the Connect device whose audio is routed, if any
   #current = null; // { id, download } of the queue track playing now (reused to seek)
   #preloaded = null; // { id, download } of the next queue track, already downloading
@@ -104,17 +124,27 @@ export class VoiceOutput {
     this.ytDlp = ytDlp;
     this.eventBus = eventBus;
     this.ffmpegPath = ffmpegPath;
-    this.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause, maxMissedFrames: QUEUE_MISSED_FRAMES } });
-
-    this.player.on('stateChange', (before, after) => {
-      // Only a stream that ran out by itself counts as the end of a track; replaced or
-      // stopped streams were already detached from #resource.
-      if (after.status === AudioPlayerStatus.Idle && before.resource && before.resource === this.#resource) {
-        this.#resource = null;
-        this.#onEnd();
-      }
-    });
+    this.broadcast = new Broadcast({ eventBus, ffmpegPath });
+    // The mixer sends nothing when there is nothing to play, so the player must never
+    // give up on missing frames.
+    this.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause, maxMissedFrames: Infinity } });
     this.player.on('error', (err) => this.eventBus.log('voice', `Player error: ${err.message}`, 'error'));
+    this.#ensureResource();
+  }
+
+  /** (Re)creates the mixer stream if the player isn't playing it (only after an error). */
+  #ensureResource() {
+    if (this.#resource && this.player.state.status !== AudioPlayerStatus.Idle) return;
+    this.#mixer?.destroy();
+    const mixer = new Mixer();
+    mixer.setVolume(this.#volume);
+    // The meter reads along at playback pace, for the Web UI's live bars and listen stream.
+    const meter = new Meter((levels) => this.eventBus.emit('levels', levels), (pcm) => this.broadcast.write(pcm));
+    const resource = withSmallBuffers(() => createAudioResource(mixer.pipe(quiet(meter)), { inputType: StreamType.Raw }));
+    setOpusBitrate(resource, this.#bitrate);
+    this.#mixer = mixer;
+    this.#resource = resource;
+    this.player.play(resource);
   }
 
   onEnd(fn) {
@@ -127,7 +157,7 @@ export class VoiceOutput {
   }
 
   isAudible() {
-    return this.player.state.status === AudioPlayerStatus.Playing;
+    return this.#mixer.musicAudible();
   }
 
   get connectedChannelId() {
@@ -183,6 +213,7 @@ export class VoiceOutput {
 
   disconnect() {
     this.stop();
+    this.#mixer.stopSounds();
     this.#connection?.destroy();
     this.#connection = null;
   }
@@ -227,29 +258,24 @@ export class VoiceOutput {
     this.#preloaded = { id: track.id, download: new Download(this.ytDlp.stream(track)) };
   }
 
-  /** Swap in a new stream; the old one is detached first so its end doesn't count. */
-  #start(processes, audio) {
+  /** Swap in new music; the processes of the old music go once the new one plays. */
+  #start(processes, audio, { live = false } = {}) {
+    this.#ensureResource();
     const previous = this.#processes;
-    // The meter reads along at playback pace, for the Web UI's live bars.
-    const metered = audio.pipe(quiet(new Meter((levels) => this.eventBus.emit('levels', levels))));
-    const resource = createAudioResource(metered, { inputType: StreamType.Raw, inlineVolume: true });
-    resource.volume.setVolumeLogarithmic(this.#volume / 100);
-    setOpusBitrate(resource, this.#bitrate);
-    this.#resource = resource;
     this.#processes = processes;
-    this.player.play(resource);
+    // Only queue music that runs out by itself is the end of a track.
+    this.#mixer.setMusic(audio, { live, onEnd: live ? null : () => this.#onEnd() });
     for (const child of previous) child.kill('SIGKILL');
   }
 
   setVolume(volume) {
     this.#volume = volume;
-    this.#resource?.volume?.setVolumeLogarithmic(volume / 100);
+    this.#mixer.setVolume(volume);
   }
 
   #releaseSpotify() {
     this.#spotify?.detachAudio();
     this.#spotify = null;
-    this.player.behaviors.maxMissedFrames = QUEUE_MISSED_FRAMES;
   }
 
   /** Cancel a play() that is still buffering: its processes go at once, not when it wakes. */
@@ -261,14 +287,14 @@ export class VoiceOutput {
   async play(track, { offset = 0, volume = this.#volume } = {}) {
     if (!this.#connection) throw new Error('not connected to a voice channel');
     this.#releaseSpotify();
-    this.#volume = volume;
+    this.setVolume(volume);
     this.#abortPending();
     const ticket = ++this.#ticket;
     const pending = new AbortController();
     this.#pending = pending;
-    // From here on the outgoing stream's end is no longer "the track ended": it may run out
+    // From here on the outgoing music's end is no longer "the track ended": it may run out
     // while the new one buffers (a seek near the end), and must not skip the new one.
-    this.#resource = null;
+    this.#mixer.ignoreMusicEnd();
 
     const download = this.#downloadFor(track);
     const ffmpeg = this.#ffmpeg({ offset });
@@ -307,22 +333,38 @@ export class VoiceOutput {
     this.#ticket += 1;
     this.#dropDownloads();
     this.#spotify?.detachAudio();
-    this.#volume = volume;
+    this.setVolume(volume);
     const ffmpeg = this.#ffmpeg({ pcm: PCM });
     this.#spotify = connect;
-    this.player.behaviors.maxMissedFrames = Infinity;
     connect.attachAudio(ffmpeg.stdin);
-    this.#start([ffmpeg], quiet(ffmpeg.stdout));
+    this.#start([ffmpeg], quiet(ffmpeg.stdout), { live: true });
   }
 
-  // With Spotify, pausing happens at the device: pausing the player here would stall
-  // the FIFO, and go-librespot cannot take commands while its write is blocked.
+  // With Spotify, pausing happens at the device (the mixer keeps reading it): leaving it
+  // unread would stall the FIFO, and go-librespot cannot take commands while blocked.
   pause() {
-    if (!this.#spotify) this.player.pause(true);
+    this.#mixer.pauseMusic();
   }
 
   resume() {
-    if (!this.#spotify) this.player.unpause();
+    this.#mixer.resumeMusic();
+  }
+
+  /** Mix a soundboard sound (any file ffmpeg reads) over whatever plays. */
+  playSound(file) {
+    if (!this.#connection) throw new Error('not connected to a voice channel');
+    this.#ensureResource();
+    const ffmpeg = spawn(this.ffmpegPath, ['-loglevel', 'error', '-i', file, '-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1']);
+    ffmpeg.on('error', (err) => this.eventBus.log('ffmpeg', `Could not play the sound: ${err.message}`, 'error'));
+    ffmpeg.stderr.on('data', (chunk) => this.eventBus.log('ffmpeg', String(chunk).trim().slice(0, 300), 'warn'));
+    const pcm = quiet(new PassThrough({ highWaterMark: FRAME_BYTES * 25 }));
+    quiet(ffmpeg.stdout).pipe(pcm);
+    pcm.once('close', () => ffmpeg.kill('SIGKILL'));
+    this.#mixer.addSound(pcm);
+  }
+
+  stopSounds() {
+    this.#mixer.stopSounds();
   }
 
   #dropDownloads() {
@@ -337,8 +379,7 @@ export class VoiceOutput {
     this.#ticket += 1;
     this.#dropDownloads();
     this.#releaseSpotify();
-    this.#resource = null;
-    this.player.stop(true);
+    this.#mixer.clearMusic();
     for (const child of this.#processes) child.kill('SIGKILL');
     this.#processes = [];
   }

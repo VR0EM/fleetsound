@@ -39,10 +39,18 @@ export const COMMANDS = [
   new SlashCommandBuilder().setName('stop').setDescription('Stop playback (the queue stays)'),
   new SlashCommandBuilder().setName('join').setDescription('Bring FleetSound to your voice channel'),
   new SlashCommandBuilder().setName('leave').setDescription('Disconnect FleetSound from voice'),
+  new SlashCommandBuilder()
+    .setName('sound')
+    .setDescription('Play a soundboard sound over the music')
+    .addStringOption((o) => o.setName('name').setDescription('Which sound').setRequired(true).setAutocomplete(true).setMaxLength(32)),
+  new SlashCommandBuilder().setName('soundboard').setDescription('Post the soundboard as buttons'),
+  new SlashCommandBuilder().setName('recap').setDescription('The last seven days in music'),
   new SlashCommandBuilder().setName('help').setDescription('List the commands'),
 ].map((command) => command.toJSON());
 
-const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'help']);
+const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', 'help']);
+// Commands whose answer only matters to whoever used them: no message in the channel.
+const QUIET = new Set(['sound']);
 const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
 const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
 
@@ -80,6 +88,18 @@ export function panelButtons(state) {
       ],
     },
   ];
+}
+
+/** Soundboard buttons: five rows of five, at most. */
+export function soundButtons(names) {
+  const rows = [];
+  for (let i = 0; i < names.length && rows.length < 5; i += 5) {
+    rows.push({
+      type: 1,
+      components: names.slice(i, i + 5).map((name) => ({ type: 2, style: 2, custom_id: `fleetsound:sound:${name}`, label: name.slice(0, 80) })),
+    });
+  }
+  return rows;
 }
 
 /** What changes the panel; everything else (like the clock) is left alone. */
@@ -171,7 +191,14 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
 
   eventBus.subscribe((event, state) => {
     if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 800);
+    if (event === 'recap') postRecap(state);
   });
+
+  // When FleetSound leaves, the session's set goes to the channel where it was used, silently.
+  async function postRecap(recap) {
+    await panel.channel?.send({ embeds: [toEmbed(discord.recapCard(recap))], allowedMentions: NO_MENTIONS, flags: MessageFlags.SuppressNotifications })
+      .catch((err) => eventBus.log('discord', `Could not post the recap: ${err.message}`, 'warn'));
+  }
 
   // --- Discord events ------------------------------------------------------------------
   client.once(Events.ClientReady, async () => {
@@ -230,6 +257,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       loop: () => interaction.options.getString('mode') ?? '',
       remove: () => interaction.options.getInteger('number', true),
       volume: () => interaction.options.getInteger('level') ?? '',
+      sound: () => interaction.options.getString('name', true),
     }[name];
     return `/${name} ${option ? option() : ''}`.trim();
   }
@@ -237,8 +265,16 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   async function onButton(interaction) {
     const action = interaction.customId.slice('fleetsound:'.length);
     const member = interaction.member;
-    const refusal = interaction.guildId === config.discordGuildId ? voiceRefusal(action, member.voice?.channel) : 'Not here.';
+    const sound = action.startsWith('sound:') ? action.slice('sound:'.length) : null;
+    const refusal = interaction.guildId === config.discordGuildId ? voiceRefusal(sound ? 'sound' : action, member.voice?.channel) : 'Not here.';
     if (refusal) return interaction.reply({ content: refusal, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+
+    if (sound) {
+      // The soundboard message stays as it is; only mistakes get an answer.
+      const res = await discord.handleCommand(member.displayName, `/sound ${sound}`);
+      if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+      return interaction.deferUpdate();
+    }
 
     panel.channel = interaction.channel;
     const text = action === 'toggle' ? (engine.isPlaying ? '/pause' : '/resume') : `/${action}`;
@@ -250,12 +286,21 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   client.on(Events.InteractionCreate, async (interaction) => {
     // Every Discord call can fail (an expired interaction, an API hiccup): never let one escape.
     try {
-      if (interaction.isButton() && interaction.customId.startsWith('fleetsound:')) await onButton(interaction);
+      if (interaction.isAutocomplete()) await onAutocomplete(interaction);
+      else if (interaction.isButton() && interaction.customId.startsWith('fleetsound:')) await onButton(interaction);
       else if (interaction.isChatInputCommand()) await onCommand(interaction);
     } catch (err) {
       eventBus.log('discord', `Interaction failed: ${err.message}`, 'error');
     }
   });
+
+  /** /sound suggests the soundboard's sounds as you type. */
+  async function onAutocomplete(interaction) {
+    const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
+    const names = discord.soundboard?.list() ?? [];
+    const matches = names.filter((n) => n.includes(typed)).slice(0, 25);
+    await interaction.respond(matches.map((name) => ({ name, value: name })));
+  }
 
   async function onCommand(interaction) {
     const ephemeral = (content) => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
@@ -268,11 +313,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     if (refusal) return ephemeral(refusal);
 
     panel.channel = interaction.channel;
-    await interaction.deferReply();
+    await interaction.deferReply(QUIET.has(name) ? { flags: MessageFlags.Ephemeral } : {});
     try {
       // Joining (1–2 s) and looking up the song (about 3 s) run side by side.
       let joining = null;
-      if ((name === 'play' || name === 'join') && output.connectedChannelId !== memberChannel.id) {
+      if (['play', 'join', 'sound'].includes(name) && output.connectedChannelId !== memberChannel.id) {
         joining = output.connect(memberChannel).then(syncListeners, (err) => {
           engine.leaveVoice('Could not join');
           throw err;
@@ -291,7 +336,12 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
         await interaction.followUp({ embeds: [toEmbed({ description: res.reply }, { error: true })], flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
         return;
       }
-      await interaction.editReply({ embeds: [toEmbed(res.card ?? { description: res.reply })], allowedMentions: NO_MENTIONS });
+      if (QUIET.has(name)) {
+        await interaction.editReply({ content: res.reply, allowedMentions: NO_MENTIONS });
+        return;
+      }
+      const components = res.sounds ? soundButtons(res.sounds) : [];
+      await interaction.editReply({ embeds: [toEmbed(res.card ?? { description: res.reply })], components, allowedMentions: NO_MENTIONS });
     } catch (err) {
       eventBus.log('discord', `/${name} failed: ${err.message}`, 'error');
       await interaction.editReply({ embeds: [toEmbed({ description: `Something went wrong: ${err.message}` }, { error: true })], allowedMentions: NO_MENTIONS }).catch(() => {});

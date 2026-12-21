@@ -270,6 +270,11 @@ input:focus-visible {
   color: var(--status-ok);
 }
 
+.icon-btn.listening {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
 [data-theme="dark"] .icon-moon { display: none; }
 [data-theme="light"] .icon-sun { display: none; }
 
@@ -1252,6 +1257,100 @@ a:focus-visible,
   color: var(--ink-tertiary);
 }
 
+/* Soundboard */
+.sound-status {
+  min-height: 1.2em;
+  margin-top: -8px;
+  font-size: 0.8rem;
+  color: var(--ink-tertiary);
+}
+
+.sound-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  align-content: start;
+  gap: 8px;
+}
+
+.sound {
+  position: relative;
+}
+
+.sound-btn {
+  width: 100%;
+  height: 52px;
+  padding: 0 30px 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.sound-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--hairline-strong);
+}
+
+.sound-btn:active {
+  transform: scale(0.97);
+}
+
+.sound-btn.playing {
+  border-color: var(--ink);
+}
+
+.sound-remove {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.sound:hover .sound-remove,
+.sound-remove:focus-visible {
+  opacity: 1;
+}
+
+.sound-remove:hover {
+  color: var(--ink);
+}
+
+.sound-empty {
+  grid-column: 1 / -1;
+  padding: 44px 12px;
+  text-align: center;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+.sound-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+#view-sounds.dragging .sound-grid {
+  outline: 1px dashed var(--hairline-strong);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+
 /* Wide screens: the panel is exactly as tall as the player beside it, whichever tab
    is open (contain: size keeps its own content from setting the height); long lists
    scroll inside it. */
@@ -1264,7 +1363,8 @@ a:focus-visible,
     flex: 1;
     min-height: 0;
   }
-  .queue-list {
+  .queue-list,
+  .sound-grid {
     flex: 1;
     min-height: 0;
     overflow-y: auto;

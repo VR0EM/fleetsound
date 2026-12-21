@@ -11,18 +11,18 @@ export function loadState(path) {
 }
 
 /**
- * Saves the engine's queue and settings a few seconds after they change, so a restart
- * or an update picks up where it left off. flush() saves now and stops.
+ * Saves what source.persistent() returns (the queue, settings and diary) a few seconds
+ * after it changes, so a restart or an update picks up where it left off. flush() saves now and stops.
  */
-export function keepState(engine, eventBus, path, { delayMs = 5000 } = {}) {
-  let saved = JSON.stringify(engine.persistent());
+export function keepState(source, eventBus, path, { delayMs = 5000 } = {}) {
+  let saved = JSON.stringify(source.persistent());
   let timer = null;
   let warned = false;
 
   function save() {
     clearTimeout(timer);
     timer = null;
-    const next = JSON.stringify(engine.persistent());
+    const next = JSON.stringify(source.persistent());
     if (next === saved) return;
     try {
       // Write then rename, so a crash mid-write never leaves half a file.

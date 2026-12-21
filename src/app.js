@@ -11,6 +11,8 @@ import { SpotifyAdapter } from './adapters/spotifyAdapter.js';
 import { DiscordAdapter } from './adapters/discordAdapter.js';
 import { createAuth } from './auth.js';
 import { keepState, loadState } from './store.js';
+import { Diary } from './recap.js';
+import { MAX_UPLOAD_BYTES, SimSoundLibrary, SoundLibrary, Soundboard } from './sounds.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -102,6 +104,24 @@ async function readBody(req) {
   return body;
 }
 
+/** An uploaded sound: raw audio bytes. Only audio or video types, so no cross-site form can post one. */
+async function readUpload(req) {
+  if (!/^(audio|video)\//.test(String(req.headers['content-type'] || ''))) {
+    throw Object.assign(new UserError('Upload an audio file.'), { statusCode: 415 });
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_UPLOAD_BYTES) {
+      throw Object.assign(new UserError(`Sounds can be at most ${MAX_UPLOAD_BYTES / 1048576} MB.`), { statusCode: 413 });
+    }
+    chunks.push(chunk);
+  }
+  if (!total) throw new UserError('The file is empty.');
+  return Buffer.concat(chunks);
+}
+
 /** The simulated adapters, or in production the real ones (loaded lazily so the simulation needs no npm install). */
 async function createAdapters(config, eventBus) {
   if (config.mode !== 'production') {
@@ -133,18 +153,29 @@ export async function createApp(config) {
   const eventBus = new EventBus();
   const { ytDlp, spotify, output } = await createAdapters(config, eventBus);
   const engine = new AudioEngine({ eventBus, ytDlp, spotify, output, config });
-  const discord = new DiscordAdapter({ engine, eventBus });
+  const diary = new Diary({ eventBus });
+  eventBus.subscribe((event, state) => {
+    if (event === 'state') diary.observe(state);
+  });
+  const library = config.mode === 'production' ? new SoundLibrary({ dir: config.soundsDir, eventBus }) : new SimSoundLibrary();
+  const soundboard = new Soundboard({ library, output, engine, eventBus });
+  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard });
   const auth = createAuth(config);
   let store = null;
   if (config.mode === 'production') {
-    engine.restore(loadState(config.statePath) ?? {});
-    store = keepState(engine, eventBus, config.statePath);
+    const saved = loadState(config.statePath) ?? {};
+    diary.restore(saved.plays);
+    engine.restore(saved);
+    // The queue and settings, plus the diary for /recap.
+    store = keepState({ persistent: () => ({ ...engine.persistent(), plays: diary.persistent() }) }, eventBus, config.statePath);
   }
+  const broadcast = output?.broadcast ?? null;
   const startedAt = Date.now();
   const sseClients = new Set();
 
   // Seed two sample tracks in simulation mode so the UI is immediately alive.
   if (config.mode === 'simulation' && config.seedSamples !== false) {
+    diary.restore(samplePlays());
     await engine.enqueue('lofi chill beats', 'Alex', 'discord');
     await engine.enqueue('https://open.spotify.com/track/golden', 'Sam', 'discord');
   }
@@ -158,6 +189,8 @@ export async function createApp(config) {
   const snapshot = (viewer) => ({
     version: VERSION,
     viewer,
+    listen: { available: Boolean(broadcast), listeners: broadcast?.listeners ?? 0 },
+    sounds: soundboard.list(),
     engine: engine.getState(),
     discordMessages: discord.getMessages(),
     logs: eventBus.logs,
@@ -197,6 +230,12 @@ export async function createApp(config) {
         case 'jam': return engine.toggleSpotifyJam();
       }
     },
+
+    'POST /api/sounds/play': ({ name }, viewer) => soundboard.play(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI')),
+
+    'POST /api/sounds/stop': (_body, viewer) => soundboard.stop(actor(viewer, undefined, 'Web UI')),
+
+    'POST /api/sounds/remove': ({ name }, viewer) => soundboard.remove(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI')),
 
     'POST /api/settings/policy': ({ policy }) => engine.setHandoverPolicy(policy),
 
@@ -287,6 +326,15 @@ export async function createApp(config) {
 
       if (req.method === 'GET' && pathname === '/api/events') return openEventStream(req, res, viewer);
       if (req.method === 'GET' && pathname === '/api/state') return sendJson(res, 200, snapshot(viewer));
+      if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/listen') {
+        if (!broadcast) return sendJson(res, 404, { ok: false, error: 'Listening along needs the live bot.' });
+        return broadcast.attach(req, res);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/sounds/upload') {
+        const name = text(url.searchParams.get('name') ?? undefined, 'name', { max: 40 });
+        return sendJson(res, 200, await soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI')));
+      }
 
       const route = routes[`${req.method} ${pathname}`];
       if (route) return sendJson(res, 200, await route(await readBody(req), viewer));
@@ -307,6 +355,7 @@ export async function createApp(config) {
 
   function close() {
     store?.flush();
+    broadcast?.close();
     engine.destroy();
     spotify.connect.shutdown?.();
     for (const { res, heartbeat } of sseClients) {
@@ -317,5 +366,20 @@ export async function createApp(config) {
     return new Promise((resolve) => server.close(resolve));
   }
 
-  return { server, engine, eventBus, discord, output, auth, close };
+  return { server, engine, eventBus, discord, diary, soundboard, output, auth, close };
+}
+
+/** A few fictional days of listening, so /recap has something to show in the simulation. */
+function samplePlays() {
+  const songs = [
+    ['Golden Hour', 'Neon Harbor', 'Sam'], ['Rain on the Window', 'Paper Lanterns', 'Alex'],
+    ['Midnight Overpass', 'Velvet Circuit', 'Sam'], ['Pines at Dawn', 'Quiet Fields', 'Robin'],
+    ['Golden Hour', 'Neon Harbor', 'Alex'], ['The Lantern Tavern', 'Bardcore Collective', 'Robin'],
+    ['Paper Planes in July', 'Coastline', 'Sam'], ['Midnight Overpass', 'Velvet Circuit', 'Alex'],
+    ['Golden Hour', 'Neon Harbor', 'Sam'], ['Rain on the Window', 'Paper Lanterns', 'Sam'],
+  ];
+  const start = Date.now() - 3 * 24 * 3600 * 1000;
+  return songs.map(([title, artist, by], i) => ({
+    title, artist, by, duration: 240, at: start + i * 6 * 3600 * 1000, played: i === 5 ? 14 : 240, skipped: i === 5,
+  }));
 }

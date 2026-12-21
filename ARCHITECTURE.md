@@ -18,9 +18,10 @@ How FleetSound fits together, and why it is built this way.
                  └─────────┬─────────┘
                            ▼
                       voiceOutput
-   yt-dlp ─▶ Download (memory) ─▶ ffmpeg ─▶ PCM ─▶ meter ─▶ @discordjs/voice ─▶ voice channel
-   go-librespot ─▶ FIFO ─────────▶ ffmpeg ─┘          │        (Opus at the channel's bitrate)
-                                                      └─▶ live levels to the web remote
+   yt-dlp ─▶ Download (memory) ─▶ ffmpeg ─▶ PCM ─▶ Mixer ─▶ meter ─▶ @discordjs/voice ─▶ voice channel
+   go-librespot ─▶ FIFO ─────────▶ ffmpeg ─┘        ▲        │        (Opus at the channel's bitrate)
+   sounds/*.ogg ──────────────────▶ ffmpeg ─────────┘        ├─▶ live levels to the web remote
+                                                              └─▶ Broadcast: ffmpeg ─▶ MP3 ─▶ /api/listen
 ```
 
 - `src/core/` is the engine: plain state, no Discord, YouTube or Spotify code. It talks to the outside through small interfaces (an output, a Spotify device, a resolver), so the simulation and the tests swap in fakes.
@@ -51,7 +52,9 @@ The engine treats Spotify as a device that *reports* what happens (`playing`, `p
 - **The next song is always on its way.** The engine keeps the first queued song downloading, so it follows without a gap and a skip is instant.
 - **A short head start.** Playback starts once one second of audio is buffered, and reads up to ten seconds ahead, which rides out network hiccups.
 - **Opus at the channel's bitrate.** `@discordjs/voice` encodes with `opusscript` (WebAssembly, no native build). The bitrate is set to the voice channel's own, the most Discord forwards.
+- **One stream, mixed.** Discord plays one resource for as long as FleetSound is in the channel: the `Mixer` (`src/adapters/mixer.js`). It takes the music (a song or Spotify Connect) and up to three soundboard sounds, applies the volume to the music only, and hands out 20 ms frames. A new song or a seek swaps the music under it. With nothing to play it hands out nothing, so FleetSound stops speaking; pausing a song simply stops reading it, while sounds go on.
 - **Live levels.** Right before the player, a pass-through runs a small FFT and reports 24 band levels about 23 times a second. The player pulls audio at playback pace, so the web remote's bars follow what people hear.
+- **Listen along.** The meter also hands each chunk to a `Broadcast`, which runs one `ffmpeg` (PCM to 192 kbps MP3) while at least one browser has `/api/listen` open, and none otherwise. Pauses and gaps are filled with silence so browsers keep the stream. Listeners hear what the channel hears, sounds and volume included. A listener that falls a megabyte behind is dropped.
 - **YouTube hiccups.** A download that YouTube refuses (HTTP 403) before any audio arrives is retried up to three times.
 
 ## Spotify Connect
@@ -77,6 +80,14 @@ Writes only accept JSON, which a cross-site form cannot send, and every page car
 ## State across restarts
 
 The queue (with an interrupted song and its position first), volume, repeat mode and handover policy are written to `STATE_PATH` a few seconds after they change and on shutdown (`src/store.js`). The engine only offers `persistent()` and `restore()`; the file lives outside it.
+
+## Recaps
+
+`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, who asked, how long it played, whether it was skipped). When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up seven days. Plays are kept for 30 days, at most 3000, in the same state file.
+
+## Soundboard
+
+`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to 15 seconds and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
 
 ## Not planned, on purpose
 

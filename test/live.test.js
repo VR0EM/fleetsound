@@ -206,7 +206,7 @@ describe('Live adapter helpers', () => {
   it('registers the documented slash commands', () => {
     assert.deepEqual(COMMANDS.map((c) => c.name), [
       'play', 'skip', 'previous', 'pause', 'resume', 'seek', 'nowplaying', 'queue',
-      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'join', 'leave', 'help',
+      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'join', 'leave', 'sound', 'soundboard', 'recap', 'help',
     ]);
   });
 

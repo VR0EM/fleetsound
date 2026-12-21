@@ -30,7 +30,7 @@
   <img src="docs/assets/hero.png" alt="The FleetSound web remote: a live spectrum, the current song and the queue">
 </p>
 
-FleetSound is a music bot you run yourself, for one server of friends. Anyone in voice can `/play` a search, a YouTube link or a Spotify link; whoever has Spotify Premium can also play to FleetSound straight from the Spotify app. Everyone hears the same thing, in the same channel, and controls it from Discord or from a web remote they sign in to with Discord.
+FleetSound is a music bot you run yourself, for one server of friends. Anyone in voice can `/play` a search, a YouTube link or a Spotify link; whoever has Spotify Premium can also play to FleetSound straight from the Spotify app. Everyone hears the same thing, in the same channel, and controls it from Discord or from a web remote they sign in to with Discord. Can't join voice? Listen along in the browser. And when the night is over, FleetSound posts the set.
 
 It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, no database. About 50 to 100 MB of memory while it plays.
 
@@ -41,6 +41,9 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **No gaps, instant skips.** The next song is always preloaded, and seeking is instant.
 - **The best sound Discord allows.** Opus at exactly your voice channel's bitrate.
 - **A web remote with a live spectrum.** The bars move with the music as it is played, measured on the server.
+- **Listen along from anywhere.** Not in voice, at work, on your phone? Tap the headphones in the web remote and hear the same music in the browser, with the song on your lock screen. Behind the same Discord sign-in.
+- **A soundboard for your friends.** Drop an audio clip on the web remote and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel.
+- **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week.
 - **Remembers.** The queue, volume and settings survive restarts and updates.
 - **Polite in chat.** One silent now-playing panel; mistakes are shown only to whoever made them.
 
@@ -148,9 +151,11 @@ FleetSound encodes at exactly the voice channel's bitrate. Raise it under *Edit 
 | `/volume [0–100]` | Show or set the volume |
 | `/stop` | Stop playback; the queue stays |
 | `/join` · `/leave` | Bring FleetSound to your channel, or send it away |
+| `/sound <name>` · `/soundboard` | Play a sound over the music, or post a grid of sound buttons |
+| `/recap` | The last seven days: songs, top DJ, on repeat, skips |
 | `/help` | List the commands |
 
-The now-playing panel has buttons for previous, play/pause, skip, shuffle and repeat. FleetSound leaves on its own once its channel has been empty for `AUTO_DISCONNECT_SECONDS`.
+The now-playing panel has buttons for previous, play/pause, skip, shuffle and repeat. FleetSound leaves on its own once its channel has been empty for `AUTO_DISCONNECT_SECONDS`; after a session of three songs or more it posts the set, silently, where it was used.
 
 ## Configuration
 
@@ -168,7 +173,8 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 | `HANDOVER_POLICY` | `queue_priority` | When the queue and Spotify collide: `queue_priority`, `spotify_priority` or `strict_lock` |
 | `AUTO_DISCONNECT_SECONDS` | `300` | Seconds before leaving an empty voice channel (5–3600) |
 | `DEFAULT_VOLUME` | `75` | Volume on first start (0–100); after that the last volume is kept |
-| `STATE_PATH` | `/data/fleetsound.json` | Where the queue and settings are saved |
+| `STATE_PATH` | `/data/fleetsound.json` | Where the queue, settings and recaps are saved |
+| `SOUNDS_DIR` | `/data/sounds` | Where the soundboard's sounds are kept |
 | `YT_COOKIES_PATH` | `/data/cookies.txt` | Optional Netscape `cookies.txt` for yt-dlp |
 | `ENABLE_SPOTIFY_CONNECT` | `true` | Run the Spotify Connect speaker |
 | `SPOTIFY_DEVICE_NAME` | `FleetSound Discord Bot` | The name shown in the Spotify app |

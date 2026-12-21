@@ -1,0 +1,159 @@
+import { Readable } from 'node:stream';
+
+/**
+ * The one stream Discord plays: the music (a queue track or Spotify Connect) with any
+ * soundboard sounds mixed on top, as 48 kHz stereo s16le in 20 ms frames.
+ *
+ * It only produces audio when there is some: with nothing to play it simply waits, so
+ * Discord sees no frames and FleetSound stops "speaking". Pausing the music means not
+ * reading it, so ffmpeg stalls behind it until it is resumed. The music volume is applied
+ * here, so sounds keep their own level.
+ */
+
+export const FRAME_BYTES = 48000 * 2 * 2 * 0.02; // 20 ms
+const MAX_SOUNDS = 3;
+
+/** The same curve as @discordjs/voice's setVolumeLogarithmic. */
+const gainFor = (volume) => (Math.max(0, volume) / 100) ** 1.660964;
+
+export class Mixer extends Readable {
+  #music = null; // { stream, paused, live, onEnd }
+  #sounds = []; // { stream, onEnd }
+  #gain = 1;
+  #wanting = false;
+  #lastMusicAt = 0;
+  #kick = () => this.#pump();
+
+  constructor({ soundGain = 0.9 } = {}) {
+    super({ highWaterMark: FRAME_BYTES * 2 });
+    this.soundGain = soundGain;
+  }
+
+  setVolume(volume) {
+    this.#gain = gainFor(volume);
+  }
+
+  /**
+   * Play `stream` as the music, replacing what played. onEnd is called once when it has
+   * been played to the end. `live` music (Spotify) can't be paused here: its device
+   * pauses itself, and it must never be left unread.
+   */
+  setMusic(stream, { live = false, onEnd = null } = {}) {
+    this.#dropMusic();
+    const music = { stream, paused: false, live, onEnd };
+    this.#music = music;
+    stream.on('readable', this.#kick);
+    stream.once('end', () => {
+      if (this.#music !== music) return;
+      this.#dropMusic();
+      music.onEnd?.();
+      this.#pump();
+    });
+    this.#pump();
+  }
+
+  /** The current music's end no longer counts (it is about to be replaced). */
+  ignoreMusicEnd() {
+    if (this.#music) this.#music.onEnd = null;
+  }
+
+  clearMusic() {
+    this.#dropMusic();
+  }
+
+  pauseMusic() {
+    if (this.#music && !this.#music.live) this.#music.paused = true;
+  }
+
+  resumeMusic() {
+    if (this.#music) this.#music.paused = false;
+    this.#pump();
+  }
+
+  /** Whether music is coming out right now (not paused, not waiting for data). */
+  musicAudible() {
+    return Boolean(this.#music && !this.#music.paused && Date.now() - this.#lastMusicAt < 1000);
+  }
+
+  /** Mix `stream` over the music; the oldest of more than three sounds is cut off. */
+  addSound(stream, { onEnd = null } = {}) {
+    const sound = { stream, onEnd };
+    this.#sounds.push(sound);
+    if (this.#sounds.length > MAX_SOUNDS) this.#dropSound(this.#sounds[0]);
+    stream.on('readable', this.#kick);
+    stream.once('end', () => {
+      if (!this.#sounds.includes(sound)) return;
+      this.#dropSound(sound);
+      sound.onEnd?.();
+      this.#pump();
+    });
+    this.#pump();
+  }
+
+  stopSounds() {
+    for (const sound of [...this.#sounds]) this.#dropSound(sound);
+  }
+
+  get soundsPlaying() {
+    return this.#sounds.length;
+  }
+
+  _read() {
+    this.#wanting = true;
+    this.#pump();
+  }
+
+  _destroy(err, done) {
+    this.#dropMusic();
+    this.stopSounds();
+    done(err);
+  }
+
+  #dropMusic() {
+    const music = this.#music;
+    if (!music) return;
+    this.#music = null;
+    music.stream.off('readable', this.#kick);
+  }
+
+  #dropSound(sound) {
+    this.#sounds = this.#sounds.filter((s) => s !== sound);
+    sound.stream.off('readable', this.#kick);
+    sound.stream.destroy();
+  }
+
+  /** Push frames for as long as Discord wants them and there is something to play. */
+  #pump() {
+    while (this.#wanting) {
+      const frame = this.#frame();
+      if (!frame) return;
+      this.#wanting = this.push(frame);
+    }
+  }
+
+  /** One mixed frame, or null when there is nothing to play yet. */
+  #frame() {
+    const music = this.#music && !this.#music.paused ? read(this.#music.stream) : null;
+    const sounds = this.#sounds.map((s) => read(s.stream)).filter(Boolean);
+    if (!music && !sounds.length) return null;
+    if (music) this.#lastMusicAt = Date.now();
+
+    const out = Buffer.alloc(FRAME_BYTES);
+    for (let i = 0; i < FRAME_BYTES; i += 2) {
+      let sample = music ? music.readInt16LE(i) * this.#gain : 0;
+      for (const sound of sounds) sample += sound.readInt16LE(i) * this.soundGain;
+      out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample))), i);
+    }
+    return out;
+  }
+}
+
+/** A whole frame from `stream`, the zero-padded rest once it ended, or null. */
+function read(stream) {
+  const chunk = stream.read(FRAME_BYTES);
+  if (!chunk) return null;
+  if (chunk.length === FRAME_BYTES) return chunk;
+  const padded = Buffer.alloc(FRAME_BYTES);
+  chunk.copy(padded);
+  return padded;
+}
