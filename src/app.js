@@ -80,7 +80,8 @@ const actor = (viewer, value, fallback) => viewer.name ?? userName(value, fallba
 // ---------------------------------------------------------------------------
 
 function sendJson(res, status, data) {
-  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' });
+  // Answers depend on who asks and on now: never stored along the way.
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' });
   res.end(JSON.stringify(data));
 }
 
@@ -353,15 +354,24 @@ export async function createApp(config) {
     res.on('error', cleanup);
   }
 
-  async function serveStatic(res, pathname, method) {
+  async function serveStatic(req, res, pathname) {
     const filePath = path.join(PUBLIC_DIR, path.normalize(pathname === '/' ? '/index.html' : pathname));
     const stat = filePath.startsWith(PUBLIC_DIR + path.sep) && (await fs.stat(filePath).catch(() => null));
     if (!stat?.isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('Not found');
     }
-    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES[path.extname(filePath)] || 'application/octet-stream' });
-    res.end(method === 'HEAD' ? undefined : await fs.readFile(filePath)); // HEAD: headers only
+    // Behind a login, so never kept by a proxy or CDN (Cloudflare would otherwise serve an
+    // old app.js after an update); the browser asks again each time and gets a 304 when
+    // nothing changed.
+    const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+    const headers = { ...SECURITY_HEADERS, 'Cache-Control': 'private, no-cache', ETag: etag };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    res.writeHead(200, { ...headers, 'Content-Type': MIME_TYPES[path.extname(filePath)] || 'application/octet-stream' });
+    res.end(req.method === 'HEAD' ? undefined : await fs.readFile(filePath)); // HEAD: headers only
   }
 
   const server = http.createServer(async (req, res) => {
@@ -426,7 +436,7 @@ export async function createApp(config) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
       }
-      return await serveStatic(res, pathname, req.method);
+      return await serveStatic(req, res, pathname);
     } catch (err) {
       if (err instanceof UserError) {
         return sendJson(res, err.statusCode, { ok: false, error: err.message });

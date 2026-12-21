@@ -98,6 +98,16 @@ describe('HTTP API', () => {
     assert.ok(!state.sounds.includes('bruh'));
   });
 
+  it('keeps files out of shared caches, and answers an unchanged file with 304', async () => {
+    const first = await fetch(`${ctx.base}/app.js`);
+    assert.equal(first.headers.get('cache-control'), 'private, no-cache', 'a CDN must not serve an old app.js after an update');
+    const etag = first.headers.get('etag');
+    assert.ok(etag);
+    const again = await fetch(`${ctx.base}/app.js`, { headers: { 'If-None-Match': etag } });
+    assert.equal(again.status, 304);
+    assert.equal((await fetch(`${ctx.base}/api/state`)).headers.get('cache-control'), 'private, no-store');
+  });
+
   it('answers HEAD for files with headers only', async () => {
     const res = await fetch(`${ctx.base}/app.js`, { method: 'HEAD' });
     assert.equal(res.status, 200);

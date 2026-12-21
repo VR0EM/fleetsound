@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.6 (2026-12-21)
+
+- **No stale web remote after an update.** Its files are sent as private and revalidated (with an ETag, so an unchanged file is a quick 304), so a CDN such as Cloudflare no longer serves an old `app.js` next to a new page; API answers are never stored along the way.
+
 ## 1.1.5 (2026-12-21)
 
 - **A louder soundboard.** The music ducks by about 6 dB while a sound plays and comes back gently after, and the Sounds tab has the soundboard's own volume, up to 200%. A soft limiter keeps loud sounds over loud music from clipping.
