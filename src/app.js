@@ -289,6 +289,8 @@ export async function createApp(config) {
 
     'POST /api/sounds/stop': (_body, viewer) => soundboard.stop(actor(viewer, undefined, 'Web UI')),
 
+    'POST /api/sounds/volume': ({ value }, viewer) => engine.setSoundVolume(number(value, 'value'), actor(viewer, undefined, 'Web UI')),
+
     'POST /api/sounds/remove': adminOnly(({ name }, viewer) => soundboard.remove(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI'))),
 
     // Intros and favourites belong to a person: a Discord sign-in (or, in the simulation, who you send as).

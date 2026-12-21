@@ -47,6 +47,7 @@ const songKeys = (t) => [t.sourceUrl, `${t.artist}|${t.title}`.toLowerCase()].fi
  *  - playSpotify(connect): route the Spotify Connect device's audio instead
  *  - preload(track): keep the next track fetching, so it follows or skips without a gap
  *  - setVolume(volume): change the volume of whatever plays, at once
+ *  - setSoundVolume(volume), optional: the soundboard's own volume, 0–200%
  *  - onEnd(fn):  called when the current queue stream finishes on its own
  *  - isAudible(): whether sound is actually coming out (the clock only runs then)
  *  - position(trackId), optional: seconds of that queue track heard so far, or null
@@ -83,6 +84,7 @@ export class AudioEngine {
     this.handoverPolicy = config.handoverPolicy || 'queue_priority';
     this.isPlaying = false;
     this.volume = config.defaultVolume ?? 75;
+    this.soundVolume = 100; // the soundboard's own volume, 0–200%
     this.loopMode = 'off';
     this.fairQueue = false; // take turns: everyone's first song before anyone's second
     this.autoplay = false; // when the queue runs out, keep going with related songs
@@ -135,6 +137,7 @@ export class AudioEngine {
       handoverPolicy: this.handoverPolicy,
       isPlaying: this.isPlaying,
       volume: this.volume,
+      soundVolume: this.soundVolume,
       loopMode: this.loopMode,
       fairQueue: this.fairQueue,
       autoplay: this.autoplay,
@@ -153,12 +156,16 @@ export class AudioEngine {
   /** What survives a restart: the settings, and the queue with an interrupted song first. */
   persistent() {
     const queue = this.activeSource === 'QUEUE' && this.currentTrack ? [this.currentTrack, ...this.queue] : this.queue;
-    const { volume, loopMode, handoverPolicy, fairQueue, autoplay } = this;
-    return structuredClone({ volume, loopMode, handoverPolicy, fairQueue, autoplay, queue });
+    const { volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay } = this;
+    return structuredClone({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, queue });
   }
 
   /** Takes back what persistent() gave, skipping anything that doesn't look right. */
-  restore({ volume, loopMode, handoverPolicy, fairQueue, autoplay, queue } = {}) {
+  restore({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, queue } = {}) {
+    if (Number.isFinite(soundVolume)) {
+      this.soundVolume = Math.max(0, Math.min(200, soundVolume));
+      this.output.setSoundVolume?.(this.soundVolume);
+    }
     if (typeof fairQueue === 'boolean') this.fairQueue = fairQueue;
     if (typeof autoplay === 'boolean') this.autoplay = autoplay;
     if (Number.isFinite(volume)) this.volume = Math.max(0, Math.min(100, volume));
@@ -545,6 +552,17 @@ export class AudioEngine {
     this.eventBus.log('ffmpeg', `Volume set to ${this.volume}% by ${actor}.`, 'info');
     this.#broadcast();
     return { ok: true, volume: this.volume };
+  }
+
+  /** The soundboard's own volume, 0–200% (sounds are evened out, music is often louder). */
+  setSoundVolume(value, actor = 'Web UI') {
+    const clamped = Math.round(Math.max(0, Math.min(200, Number(value))));
+    if (Number.isNaN(clamped)) return { ok: false, reason: 'The volume must be a number.' };
+    this.soundVolume = clamped;
+    this.output.setSoundVolume?.(clamped);
+    this.eventBus.log('sounds', `Soundboard volume set to ${clamped}% by ${actor}.`, 'info');
+    this.#broadcast();
+    return { ok: true, soundVolume: clamped };
   }
 
   seek(seconds, actor = 'Web UI') {

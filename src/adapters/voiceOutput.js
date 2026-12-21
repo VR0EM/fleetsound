@@ -120,6 +120,7 @@ export class VoiceOutput {
   #preloaded = null; // { id, download } of the next queue track, already downloading
   #ticket = 0; // the newest play()/stop() wins when calls overlap
   #volume = 100;
+  #soundVolume = 100;
   #bitrate = 64_000;
   #pending = null; // AbortController of a play() still buffering
   #onEnd = () => {};
@@ -145,6 +146,7 @@ export class VoiceOutput {
     this.#mixer?.destroy();
     const mixer = new Mixer();
     mixer.setVolume(this.#volume);
+    mixer.setSoundVolume(this.#soundVolume);
     // The meter reads along at playback pace, for the Web UI's live bars and listen stream.
     const meter = new Meter(
       (levels) => this.eventBus.emit('levels', levels),
@@ -285,6 +287,12 @@ export class VoiceOutput {
   setVolume(volume) {
     this.#volume = volume;
     this.#mixer.setVolume(volume);
+  }
+
+  /** The soundboard's own volume, 0–200%, apart from the music's. */
+  setSoundVolume(volume) {
+    this.#soundVolume = volume;
+    this.#mixer.setSoundVolume(volume);
   }
 
   #releaseSpotify() {

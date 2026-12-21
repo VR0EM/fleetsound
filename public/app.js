@@ -338,6 +338,7 @@ function renderEngine(engine) {
   }
 
   renderMine(); // the heart follows the song
+  if (!draggingSoundVolume) showSoundVolume(engine.soundVolume ?? 100);
   stateAt = performance.now();
   el('lyricsBtn').hidden = !engine.currentTrack && !lyricsOn;
   if (lyricsOn) loadLyrics();
@@ -1071,6 +1072,22 @@ el('soundFile').addEventListener('change', (e) => {
   e.target.value = '';
 });
 el('soundStop').addEventListener('click', () => apiPost('/api/sounds/stop'));
+
+// The soundboard's own volume (0–200%), shared by everyone like the music's.
+let draggingSoundVolume = false;
+function showSoundVolume(value) {
+  const slider = el('soundVolume');
+  slider.value = value;
+  slider.style.setProperty('--vol', `${value / 2}%`);
+  el('soundVolumeValue').textContent = `${value}%`;
+}
+el('soundVolume').addEventListener('pointerdown', () => (draggingSoundVolume = true));
+for (const type of ['pointerup', 'pointercancel']) el('soundVolume').addEventListener(type, () => (draggingSoundVolume = false));
+el('soundVolume').addEventListener('input', (e) => showSoundVolume(Number(e.target.value)));
+el('soundVolume').addEventListener('change', (e) => {
+  draggingSoundVolume = false;
+  apiPost('/api/sounds/volume', { value: Number(e.target.value) });
+});
 el('soundGrid').addEventListener('click', async (e) => {
   const play = e.target.closest('[data-sound]');
   const remove = e.target.closest('[data-remove]');

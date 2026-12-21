@@ -33,8 +33,8 @@ test('plays the music at its volume and tells when it ended', async () => {
   assert.equal(ended, 1);
 });
 
-test('mixes sounds over the music at their own level, clamped', async () => {
-  const mixer = new Mixer({ soundGain: 1 });
+test('mixes sounds over the music at their own level, softly limited', async () => {
+  const mixer = new Mixer({ soundGain: 1, duck: 1 });
   mixer.setVolume(50);
   mixer.setMusic(source(1000, 10));
   mixer.addSound(source(2000, 1));
@@ -43,11 +43,12 @@ test('mixes sounds over the music at their own level, clamped', async () => {
   const loud = new Mixer({ soundGain: 1 });
   loud.addSound(source(30000, 1));
   loud.addSound(source(30000, 1));
-  assert.equal(await frame(loud), 32767);
+  const peak = await frame(loud);
+  assert.ok(peak > 32700 && peak <= 32767, `bent below full scale, not wrapped: ${peak}`);
 });
 
 test('a paused song is not read, but sounds still play', async () => {
-  const mixer = new Mixer({ soundGain: 1 });
+  const mixer = new Mixer({ soundGain: 1, duck: 1 });
   mixer.setMusic(source(1000, 20));
   assert.equal(await frame(mixer), 1000);
   mixer.pauseMusic();
@@ -77,6 +78,34 @@ test('counts how much of the music was played, from zero for each new song', asy
   assert.equal(mixer.musicSeconds, (2 + 2) * 0.02, 'what was handed on, read-ahead included');
   mixer.setMusic(source(1000, 10));
   assert.equal(mixer.musicSeconds, 0);
+});
+
+test('the music ducks under a sound and comes back gently', async () => {
+  const mixer = new Mixer({ soundGain: 1, duck: 0.5 });
+  mixer.setMusic(source(1000, 40));
+  assert.equal(await frame(mixer), 1000);
+  mixer.addSound(source(0, 3)); // a silent sound: only the ducking shows
+  const under = [];
+  for (let i = 0; i < 6; i += 1) under.push(await frame(mixer)); // after what was mixed ahead
+  assert.ok(under.some((v) => v === 500), `down to half while the sound plays: ${under}`);
+  const after = [];
+  for (let i = 0; i < 20; i += 1) after.push(await frame(mixer));
+  assert.ok(after.every((v, i) => i === 0 || v >= after[i - 1]), 'only rising after the sound');
+  assert.equal(after.at(-1), 1000, 'back to full');
+});
+
+test('the soundboard has its own volume, up to twice as loud', async () => {
+  const mixer = new Mixer({ soundGain: 1 });
+  mixer.setSoundVolume(200);
+  mixer.addSound(source(1000, 1));
+  assert.equal(await frame(mixer), 2000);
+  const quiet = new Mixer({ soundGain: 1 });
+  quiet.setSoundVolume(50);
+  quiet.addSound(source(1000, 1));
+  assert.equal(await frame(quiet), 500);
+  quiet.setSoundVolume(500); // clamped to 200%
+  quiet.addSound(source(1000, 1));
+  assert.equal(await frame(quiet), 2000);
 });
 
 test('keeps at most three sounds, cutting off the oldest, and stops them all', async () => {

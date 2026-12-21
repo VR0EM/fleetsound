@@ -249,6 +249,14 @@
             Your intro
             <select id="introSelect" aria-label="The sound that plays when you join voice"></select>
           </label>
+          <div class="volume-row sound-volume" title="The soundboard's own volume; the music ducks while a sound plays">
+            <svg class="volume-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            </svg>
+            <input type="range" id="soundVolume" min="0" max="200" step="5" value="100" aria-label="Soundboard volume" />
+            <span class="volume-value" id="soundVolumeValue">100%</span>
+          </div>
           <button type="button" class="btn-subtle" id="soundStop">Stop sounds</button>
         </div>
       </div>

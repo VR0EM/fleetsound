@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.5 (2026-12-21)
+
+- **A louder soundboard.** The music ducks by about 6 dB while a sound plays and comes back gently after, and the Sounds tab has the soundboard's own volume, up to 200%. A soft limiter keeps loud sounds over loud music from clipping.
+
 ## 1.1.4 (2026-12-21)
 
 - **Every command explained.** `/help` now answers only whoever asked, with what each command does, and the web remote lists the same under Discord → Slash commands.

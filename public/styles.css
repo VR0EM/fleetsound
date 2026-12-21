@@ -1684,9 +1684,15 @@ a:focus-visible,
 
 .sound-footer {
   display: flex;
+  flex-wrap: wrap; /* on a narrow panel the volume moves to its own line, words never break */
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 10px 14px;
+}
+
+.sound-footer .btn-subtle,
+.intro-pick {
+  white-space: nowrap;
 }
 
 .intro-pick {
@@ -1712,6 +1718,13 @@ a:focus-visible,
   color: var(--ink);
   font: inherit;
   cursor: pointer;
+}
+
+.sound-volume {
+  flex: 1 1 170px;
+  max-width: 240px;
+  padding-top: 0;
+  gap: 8px;
 }
 
 .intro-pick select:hover {
