@@ -669,10 +669,15 @@ document.addEventListener('keydown', (e) => {
 // Queue form & list actions
 const QUEUE_PLACEHOLDER = el('webQueueInput').placeholder;
 let queueNoticeTimer = null;
-el('webQueueForm').addEventListener('submit', async (e) => {
+el('webQueueForm').addEventListener('submit', (e) => {
   e.preventDefault();
+  const chosen = suggestions[suggestAt];
+  addToQueue(chosen ? chosen.value : el('webQueueInput').value.trim());
+});
+
+async function addToQueue(query) {
   const input = el('webQueueInput');
-  const query = input.value.trim();
+  closeSuggestions();
   if (!query) return;
   // Resolving a real track takes a few seconds, and can fail: say both in the field itself.
   clearTimeout(queueNoticeTimer);
@@ -690,6 +695,80 @@ el('webQueueForm').addEventListener('submit', async (e) => {
     }, 5000);
   }
   input.focus();
+}
+
+// --- Suggestions while typing: your favourites and recent songs first, then YouTube's ---
+let suggestions = [];
+let suggestAt = -1; // the highlighted suggestion, or -1 for what was typed
+let suggestAsked = 0; // only the newest answer is shown
+let suggestTimer = null;
+const SUGGEST_MARK = { favorite: '♥', recent: '↺', search: '' };
+
+function closeSuggestions() {
+  suggestions = [];
+  suggestAt = -1;
+  suggestAsked += 1;
+  el('suggestList').hidden = true;
+  el('webQueueInput').setAttribute('aria-expanded', 'false');
+  el('webQueueInput').removeAttribute('aria-activedescendant');
+}
+
+function showSuggestions(items) {
+  suggestions = items;
+  suggestAt = -1;
+  const list = el('suggestList');
+  list.innerHTML = items
+    .map((s, i) => `<li role="option" id="suggest-${i}" data-suggest="${i}" class="suggest-${s.kind}">`
+      + `<span class="suggest-mark" aria-hidden="true">${SUGGEST_MARK[s.kind] ?? ''}</span>`
+      + `<span class="suggest-label">${escapeHtml(s.label)}</span>`
+      + (s.detail ? `<span class="suggest-detail">${escapeHtml(s.detail)}</span>` : '')
+      + '</li>')
+    .join('');
+  list.hidden = !items.length;
+  el('webQueueInput').setAttribute('aria-expanded', String(Boolean(items.length)));
+}
+
+function highlightSuggestion(index) {
+  suggestAt = index;
+  for (const row of el('suggestList').children) row.classList.toggle('active', Number(row.dataset.suggest) === index);
+  const input = el('webQueueInput');
+  if (index >= 0) input.setAttribute('aria-activedescendant', `suggest-${index}`);
+  else input.removeAttribute('aria-activedescendant');
+}
+
+async function askSuggestions() {
+  const asked = ++suggestAsked;
+  const q = el('webQueueInput').value.slice(0, 100);
+  const params = new URLSearchParams({ q, user: currentUser });
+  const res = await fetch(`/api/suggest?${params}`).then((r) => r.json()).catch(() => null);
+  if (asked !== suggestAsked || document.activeElement !== el('webQueueInput')) return;
+  showSuggestions(res?.items ?? []);
+}
+
+el('webQueueInput').addEventListener('input', () => {
+  clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(askSuggestions, 150);
+});
+el('webQueueInput').addEventListener('focus', () => {
+  if (!el('webQueueInput').value) askSuggestions(); // your favourites and recent songs
+});
+el('webQueueInput').addEventListener('blur', () => setTimeout(closeSuggestions, 120));
+el('webQueueInput').addEventListener('keydown', (e) => {
+  if (el('suggestList').hidden) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    highlightSuggestion(Math.max(-1, Math.min(suggestions.length - 1, suggestAt + step)));
+  } else if (e.key === 'Escape') {
+    closeSuggestions();
+  }
+});
+// mousedown, not click: it comes before the field loses focus.
+el('suggestList').addEventListener('mousedown', (e) => {
+  const row = e.target.closest('[data-suggest]');
+  if (!row) return;
+  e.preventDefault();
+  addToQueue(suggestions[Number(row.dataset.suggest)]?.value);
 });
 
 el('queueList').addEventListener('click', (e) => {

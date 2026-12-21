@@ -5,7 +5,7 @@ export const COMMANDS = [
   new SlashCommandBuilder()
     .setName('play')
     .setDescription('Queue a song or playlist: search text, a YouTube link or a Spotify link')
-    .addStringOption((o) => o.setName('query').setDescription('What to play').setRequired(true).setMaxLength(500)),
+    .addStringOption((o) => o.setName('query').setDescription('What to play').setRequired(true).setMaxLength(500).setAutocomplete(true)),
   new SlashCommandBuilder().setName('skip').setDescription('Skip to the next song'),
   new SlashCommandBuilder().setName('previous').setDescription('Back to the previous song'),
   new SlashCommandBuilder().setName('pause').setDescription('Pause playback'),
@@ -96,6 +96,12 @@ export function panelButtons(state) {
       ],
     },
   ];
+}
+
+/** A /play suggestion as a Discord choice: "♥ Song · Artist", its link or search as the value. */
+export function suggestionChoice({ label, detail, value, kind }) {
+  const mark = { favorite: '♥ ', recent: '↺ ' }[kind] ?? '';
+  return { name: `${mark}${label}${detail ? ` · ${detail}` : ''}`.slice(0, 100), value: value.slice(0, 100) };
 }
 
 /** Soundboard buttons: five rows of five, at most. */
@@ -304,8 +310,12 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     }
   });
 
-  /** /sound and /intro suggest the soundboard's sounds as you type. */
+  /** /play suggests songs as you type; /sound and /intro the soundboard's sounds. */
   async function onAutocomplete(interaction) {
+    if (interaction.commandName === 'play') {
+      const items = (await discord.suggestions?.for(String(interaction.options.getFocused() ?? ''), interaction.member.displayName)) ?? [];
+      return interaction.respond(items.slice(0, 25).map(suggestionChoice));
+    }
     const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
     const names = [...(interaction.commandName === 'intro' ? ['off'] : []), ...(discord.soundboard?.list() ?? [])];
     const matches = names.filter((n) => n.includes(typed)).slice(0, 25);

@@ -46,6 +46,7 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **Your own entrance.** Pick a sound as your intro, and it plays when you join the voice channel.
 - **The party doesn't stop.** Autoplay keeps going with related songs when the queue runs out; *take turns* plays everyone's first song before anyone's second, so one playlist can't take over the night.
 - **Lyrics that follow along.** The line being sung lights up in the web remote; tap a line to jump there.
+- **Suggestions as you type.** `/play` and the web remote's search suggest your favourites and recent songs first, then YouTube's own searches.
 - **Favourites.** Heart a song (or `/like` it), and `/favorites` queues yours, shuffled.
 - **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week.
 - **Remembers.** The queue, volume and settings survive restarts and updates.
@@ -182,6 +183,7 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 | `DEFAULT_VOLUME` | `75` | Volume on first start (0–100); after that the last volume is kept |
 | `STATE_PATH` | `/data/fleetsound.json` | Where the queue, settings, recaps, intros and favourites are saved |
 | `SOUNDS_DIR` | `/data/sounds` | Where the soundboard's sounds are kept |
+| `SEARCH_SUGGESTIONS` | `on` | `off` stops asking YouTube's suggestion service while people type a search (the typed text is sent there); favourites and recent songs are still suggested |
 | `LYRICS` | `on` | `off` stops looking up lyrics on [LRCLIB](https://lrclib.net) (only the playing song's artist, title and length are sent, when someone opens the lyrics) |
 | `YT_COOKIES_PATH` | `/data/cookies.txt` | Optional Netscape `cookies.txt` for yt-dlp |
 | `ENABLE_SPOTIFY_CONNECT` | `true` | Run the Spotify Connect speaker |

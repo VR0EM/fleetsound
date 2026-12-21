@@ -15,6 +15,7 @@ import { Diary } from './recap.js';
 import { MAX_UPLOAD_BYTES, SimSoundLibrary, SoundLibrary, Soundboard } from './sounds.js';
 import { Profiles } from './profiles.js';
 import { Lyrics, SimLyrics } from './lyrics.js';
+import { Suggestions } from './suggest.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -172,7 +173,9 @@ export async function createApp(config) {
   eventBus.subscribe((event, payload) => {
     if (event === 'arrived') soundboard.playIntro(payload.name);
   });
-  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard, profiles });
+  // The simulation stays offline: only songs it knows.
+  const suggestions = new Suggestions({ engine, diary, profiles, online: config.mode === 'production' && config.searchSuggestions });
+  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard, profiles, suggestions });
   const auth = createAuth(config);
   let store = null;
   if (config.mode === 'production') {
@@ -378,6 +381,13 @@ export async function createApp(config) {
       if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/listen') {
         if (!broadcast) return sendJson(res, 404, { ok: false, error: 'Listening along needs the live bot.' });
         return broadcast.attach(req, res);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/suggest') {
+        const query = url.searchParams.get('q') ?? '';
+        if (query.length > 100) throw new UserError('"q" is longer than 100 characters.');
+        const who = viewer.name ?? (config.mode === 'production' ? null : userName(url.searchParams.get('user') ?? undefined, 'You (Admin)'));
+        return sendJson(res, 200, { ok: true, items: await suggestions.for(query, who) });
       }
 
       if (req.method === 'GET' && pathname === '/api/lyrics') {

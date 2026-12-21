@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 (2026-12-21)
+
+- **Suggestions as you type.** `/play` in Discord and the search field in the web remote suggest your favourites and recently played songs first, then YouTube's own searches; pick one with the arrow keys or a tap. `SEARCH_SUGGESTIONS=off` keeps the typed text from YouTube's suggestion service.
+
 ## 1.1.0 (2026-12-21)
 
 A soundboard with intros, synced lyrics, autoplay and fair turns, and everything feels quicker.

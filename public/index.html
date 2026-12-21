@@ -209,11 +209,16 @@
           <input
             type="text"
             id="webQueueInput"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="suggestList"
             aria-label="Search a track, YouTube link or Spotify link"
             placeholder="Search a track, YouTube URL, or Spotify link..."
             autocomplete="off"
           />
           <button type="submit" class="btn-subtle">Add</button>
+          <ul class="suggest-list" id="suggestList" role="listbox" aria-label="Suggestions" hidden></ul>
         </form>
 
         <p class="visually-hidden" id="queueStatus" aria-live="polite"></p>

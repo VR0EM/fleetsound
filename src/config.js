@@ -29,6 +29,7 @@ export function loadConfig(env = process.env) {
     // The soundboard's sounds (production only).
     soundsDir: env.SOUNDS_DIR || '/data/sounds',
     lyrics: env.LYRICS !== 'off',
+    searchSuggestions: env.SEARCH_SUGGESTIONS !== 'off',
   };
 }
 

@@ -66,8 +66,9 @@ const trackLink = (t) =>
  * a neutral description the live gateway renders as a Discord embed.
  */
 export class DiscordAdapter {
-  constructor({ engine, eventBus, diary = null, soundboard = null, profiles = null }) {
+  constructor({ engine, eventBus, diary = null, soundboard = null, profiles = null, suggestions = null }) {
     this.engine = engine;
+    this.suggestions = suggestions;
     this.profiles = profiles;
     this.eventBus = eventBus;
     this.diary = diary;

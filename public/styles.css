@@ -795,6 +795,65 @@ input:focus-visible {
   transition: border-color 0.15s ease;
 }
 
+#webQueueForm {
+  position: relative;
+}
+
+.suggest-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 24px 48px -20px rgba(0, 0, 0, 0.55);
+}
+
+.suggest-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.suggest-list li:hover,
+.suggest-list li.active {
+  background: var(--surface-hover);
+}
+
+.suggest-mark {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  color: var(--ink-tertiary);
+}
+
+.suggest-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suggest-detail {
+  flex: none;
+  max-width: 40%;
+  margin-left: auto;
+  font-size: 0.76rem;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .inline-form:focus-within {
   border-color: var(--hairline-strong);
 }
