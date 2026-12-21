@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 (2026-12-22)
+
+- **Your favourites, in the web remote.** A tab with the songs you hearted, newest first: queue one, remove one, or queue them shuffled.
+- **Admins and everyone else.** With `ADMIN_ROLE` set, stopping, the volumes, clearing the queue, removing other people's songs, the System tab and the engine log are for admins, in the web remote and as slash commands (`/stop`, `/leave`, `/clear`, `/volume <level>`, `/remove`). Everyone still plays, pauses, skips, queues, removes their own songs and uses the soundboard. Without it, nothing changes.
+- **An account menu.** Your picture opens a small menu with your name, whether you are an admin, and the way out, instead of signing you out at once.
+- **Simpler on a phone.** The waveform is low there, so the queue and sounds show without scrolling.
+- **Finding a sound:** type in the soundboard's field to narrow it down. Both volume sliders say what they are for.
+- **Commands and shortcuts** moved from the Discord tab to a **?** at the top; the tab is only in the simulation now. The audio details beside the waveform moved to the System tab.
+- The progress bar works with the arrow keys, and the waveform no longer keeps drawing while nothing moves.
+- **Fixes:** uploading a sound under an existing name no longer replaces it (only admins can); everyone's browser gets only their own favourites and intro; a hiccup at Discord no longer takes an admin's rights away for a minute, and a changed role shows on open pages by itself.
+
 ## 1.1.8 (2026-12-21)
 
 - **Updates reach every browser at once.** The page asks for its script and styles by version, so a browser that kept an old `app.js` (Cloudflare tells it to for 4 hours when an app says nothing, as FleetSound did up to 1.1.5) no longer runs it next to a new page. That left the soundboard volume slider moving without doing anything.

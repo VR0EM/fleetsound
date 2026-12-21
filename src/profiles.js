@@ -35,9 +35,17 @@ export class Profiles {
     return Object.fromEntries(this.#people);
   }
 
-  /** For the Web UI: everyone's intro and which songs they like (as keys). */
-  summary() {
-    return Object.fromEntries([...this.#people].map(([key, p]) => [key, { intro: p.intro, liked: p.favorites.map(songKey) }]));
+  /**
+   * For the Web UI: intros and which songs are liked (as keys). Only `who`'s own in
+   * production, as they are nobody else's business; everyone's in the simulation.
+   */
+  summary(who = null) {
+    const own = who && this.#key(who);
+    return Object.fromEntries(
+      [...this.#people]
+        .filter(([key]) => !who || key === own)
+        .map(([key, p]) => [key, { intro: p.intro, liked: p.favorites.map(songKey) }])
+    );
   }
 
   /** The key for `who`; a profile saved by name (before ids) moves to their id once seen. */
@@ -57,7 +65,7 @@ export class Profiles {
   }
 
   #changed() {
-    this.eventBus.emit('profiles', this.summary());
+    this.eventBus.emit('profiles');
   }
 
   intro(who) {
@@ -83,6 +91,13 @@ export class Profiles {
 
   favorites(who) {
     return [...(this.#people.get(this.#key(who))?.favorites ?? [])];
+  }
+
+  /** The favourite with this key (see songKey). */
+  favorite(who, key) {
+    const found = this.favorites(who).find((f) => songKey(f).trim() === key.trim());
+    if (!found) throw new UserError('That song is not in your favourites.');
+    return found;
   }
 
   /** Likes `track`, or unlikes it when it was liked already. */

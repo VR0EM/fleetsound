@@ -1,6 +1,7 @@
 const BAR_COUNT = 44;
 
 let currentUser = 'You (Admin)';
+let viewer = null; // { id, name, admin }: who is signed in, as the server says
 let viewerKey = null; // the signed-in Discord member: their id (an older sign-in: their name)
 let profiles = {}; // name → { intro, liked: [song keys] }
 let soundNames = [];
@@ -31,6 +32,9 @@ const stored = {
 };
 
 const el = (id) => document.getElementById(id);
+
+/** A cover we may show: our own (the demo's) or over https; else null. */
+const coverUrl = (url) => (/^(https:\/\/|\/covers\/)/.test(url ?? '') ? url : null);
 
 function formatTime(seconds = 0) {
   const s = Math.max(0, Math.floor(seconds));
@@ -110,6 +114,7 @@ function receiveLevels(levels) {
   const now = performance.now();
   liveFrames.push({ t: now, levels });
   while (liveFrames.length && now - liveFrames[0].t > 8000) liveFrames.shift();
+  wakeBars();
 }
 
 /** The measured levels people are hearing right now, or null. */
@@ -133,12 +138,21 @@ function simulatedLevels(now) {
   });
 }
 
+let barsAwake = false;
+function wakeBars() {
+  if (barsAwake) return;
+  barsAwake = true;
+  requestAnimationFrame(drawBars);
+}
+
+/** Draws while there is something to move; once everything rests it stops until wakeBars(). */
 function drawBars(now) {
   const playing = Boolean(latestState?.isPlaying && latestState.currentTrack);
   let levels = null;
   if (playing && !reducedMotion.matches) {
     levels = liveLevels(now) ?? (latestState.mode === 'simulation' ? simulatedLevels(now) : null);
   }
+  let moving = playing && !reducedMotion.matches;
   const mid = (BAR_COUNT - 1) / 2;
   for (let i = 0; i < BAR_COUNT; i += 1) {
     let target = bars.rest[i] * (playing ? 1 : 0.7);
@@ -152,6 +166,7 @@ function drawBars(now) {
     const h = bars.height[i];
     const next = h + (target - h) * (target > h ? 0.5 : 0.14);
     if (Math.abs(next - h) > 0.001) {
+      moving = true;
       bars.height[i] = next;
       bars.el[i].style.height = `${(next * 100).toFixed(1)}%`;
     }
@@ -162,10 +177,12 @@ function drawBars(now) {
   const beat = Math.max(0, Math.min(1, (bass - bassAverage) * 5));
   const nextEnergy = energy + (beat - energy) * (beat > energy ? 0.45 : 0.07);
   if (Math.abs(nextEnergy - energy) > 0.002) {
+    moving = true;
     energy = nextEnergy;
     document.documentElement.style.setProperty('--energy', energy.toFixed(3));
   }
-  requestAnimationFrame(drawBars);
+  if (moving) requestAnimationFrame(drawBars);
+  else barsAwake = false;
 }
 
 // --- Listen along ---------------------------------------------------------------------
@@ -219,7 +236,7 @@ function renderMediaSession(track) {
       title: track.title,
       artist: track.artist,
       album: 'FleetSound',
-      artwork: /^(https:\/\/|\/covers\/)/.test(track.thumbnail ?? '') ? [{ src: track.thumbnail }] : [],
+      artwork: coverUrl(track.thumbnail) ? [{ src: track.thumbnail }] : [],
     })
     : null;
 }
@@ -235,7 +252,7 @@ let artworkUrl = null;
 let ambientIndex = 0;
 
 function renderArtwork(url) {
-  url = /^(https:\/\/|\/covers\/)/.test(url ?? '') ? url : null; // a cover, or a demo cover
+  url = coverUrl(url);
   if (url === artworkUrl) return;
   artworkUrl = url;
   const art = el('npArt');
@@ -294,11 +311,6 @@ function renderEngine(engine) {
 
   renderProgress(track);
 
-  el('stageEngine').textContent = track?.streamInfo ? track.streamInfo.engine : 'Standby';
-  el('stageBitrate').textContent = track?.streamInfo ? track.streamInfo.bitrate : '0 ads';
-  el('stagePipeline').textContent = engine.pipeline.codec;
-  el('stageRam').textContent = `${engine.pipeline.ramMb} MB RAM`;
-
   el('npTitle').textContent = track ? track.title : 'Nothing playing';
   el('npArtist').textContent = track
     ? `${track.artist} · by ${track.requestedBy}`
@@ -331,7 +343,7 @@ function renderEngine(engine) {
   // Queue: state arrives every second, so only rebuild the list when it actually changed
   // (rebuilding drops hover and focus, and can swallow clicks).
   const row = (t) => t && [t.id, t.title, t.artist, t.requestedBy, t.duration, t.thumbnail];
-  const queueKey = JSON.stringify([row(engine.currentTrack), engine.isPlaying, engine.queue.map(row), (engine.recent ?? []).map(row)]);
+  const queueKey = JSON.stringify([viewer?.admin, row(engine.currentTrack), engine.isPlaying, engine.queue.map(row), (engine.recent ?? []).map(row)]);
   if (queueKey !== lastQueueKey && !dragging) {
     lastQueueKey = queueKey;
     renderQueue(engine.queue, engine.currentTrack, engine.isPlaying, engine.recent ?? []);
@@ -347,11 +359,13 @@ function renderEngine(engine) {
 
   // System Tab
   renderSystem(engine);
+  wakeBars();
 }
 
 const ICON = {
   grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
   remove: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  done: '<polyline points="5 13 10 18 19 7"/>',
   again: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
 };
 const icon = (name) =>
@@ -359,13 +373,31 @@ const icon = (name) =>
 
 /** A cover, if the track has one we may show (our own or https), else a quiet placeholder. */
 function cover(track) {
-  const src = /^(https:\/\/|\/covers\/)/.test(track.thumbnail ?? '') ? track.thumbnail : '';
+  const src = coverUrl(track.thumbnail);
   return src
     ? `<img class="queue-cover" src="${escapeHtml(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
     : '<span class="queue-cover"></span>';
 }
 
+/** One song in a list. `meta` and `actions` are HTML. */
+function songRow(track, { meta = escapeHtml(track.artist), actions = '', className = '', attrs = '' } = {}) {
+  return `
+      <li class="queue-item ${className}" ${attrs}>
+        ${cover(track)}
+        <div class="queue-main">
+          <div class="queue-title">${escapeHtml(track.title)}</div>
+          <div class="queue-meta">${meta}</div>
+        </div>
+        <span class="queue-duration">${formatTime(track.duration)}</span>
+        <div class="queue-actions">${actions}</div>
+      </li>`;
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Admins remove any song, everyone else their own (the server checks it too). */
+const mayRemove = (item) =>
+  viewer?.admin || (item.requesterId ? item.requesterId === viewer?.id : item.requestedBy === viewer?.name);
 
 function renderQueue(queue, current, playing, recent) {
   el('queueCount').textContent = queue.length;
@@ -389,26 +421,18 @@ function renderQueue(queue, current, playing, recent) {
     parts.push(`
       <li class="queue-heading">
         <span>Up next <span class="queue-sum">· ${plural(queue.length, 'song')} · ${formatTime(total)}</span></span>
-        <button class="queue-clear" data-q-clear type="button">Clear</button>
+        <button class="queue-clear" data-q-clear data-admin-only type="button">Clear</button>
       </li>`);
     queue.forEach((item) => {
       const id = escapeHtml(item.id);
       const title = escapeHtml(item.title);
-      parts.push(`
-      <li class="queue-item" data-id="${id}">
-        ${cover(item)}
-        <div class="queue-main">
-          <div class="queue-title">${title}</div>
-          <div class="queue-meta">${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}${
-            item.origin === 'spotify_matched' ? ' · via Spotify' : ''
-          }</div>
-        </div>
-        <span class="queue-duration">${formatTime(item.duration)}</span>
-        <div class="queue-actions">
-          <button class="row-icon-btn" data-q-remove="${id}" type="button" aria-label="Remove ${title}">${icon('remove')}</button>
-          <button class="row-icon-btn queue-grip" data-q-grip type="button" aria-label="Move ${title}: drag, or use the arrow keys">${icon('grip')}</button>
-        </div>
-      </li>`);
+      parts.push(songRow(item, {
+        attrs: `data-id="${id}"`,
+        meta: `${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}${item.origin === 'spotify_matched' ? ' · via Spotify' : ''}`,
+        actions: `
+          ${mayRemove(item) ? `<button class="row-icon-btn" data-q-remove="${id}" type="button" aria-label="Remove ${title}">${icon('remove')}</button>` : ''}
+          <button class="row-icon-btn queue-grip" data-q-grip type="button" aria-label="Move ${title}: drag, or use the arrow keys">${icon('grip')}</button>`,
+      }));
     });
   } else {
     parts.push(`
@@ -428,18 +452,11 @@ function renderQueue(queue, current, playing, recent) {
     for (const item of recent) {
       // Queue it again by its link, or by name when it was a Spotify match.
       const query = /^https:\/\//.test(item.sourceUrl ?? '') ? item.sourceUrl : `${item.artist} ${item.title}`;
-      parts.push(`
-      <li class="queue-item past">
-        ${cover(item)}
-        <div class="queue-main">
-          <div class="queue-title">${escapeHtml(item.title)}</div>
-          <div class="queue-meta">${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}</div>
-        </div>
-        <span class="queue-duration">${formatTime(item.duration)}</span>
-        <div class="queue-actions">
-          <button class="row-icon-btn" data-quick-add="${escapeHtml(query)}" type="button" aria-label="Queue ${escapeHtml(item.title)} again" title="Queue again">${icon('again')}</button>
-        </div>
-      </li>`);
+      parts.push(songRow(item, {
+        className: 'past',
+        meta: `${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}`,
+        actions: `<button class="row-icon-btn" data-quick-add="${escapeHtml(query)}" type="button" aria-label="Queue ${escapeHtml(item.title)} again" title="Queue again">${icon('again')}</button>`,
+      }));
     }
   }
   el('queueList').innerHTML = parts.join('');
@@ -491,6 +508,9 @@ function renderSystem(engine) {
     btn.classList.toggle('active', btn.dataset.cookie === engine.ytDlp.cookieStatus);
   });
 
+  const stream = engine.currentTrack?.streamInfo;
+  el('audioDesc').textContent = [stream?.engine, stream?.bitrate, engine.pipeline.codec, `${engine.pipeline.ramMb} MB RAM`].filter(Boolean).join(' · ');
+
   el('toggleVoiceBtn').textContent = vc.connected ? 'Leave' : 'Join';
   el('toggleEmptyBtn').textContent = vc.listeners.length === 0 ? 'Add listeners' : 'Empty channel';
 }
@@ -524,7 +544,7 @@ async function spotifyAction(action) {
   }, 6000);
 }
 
-/** What every slash command does, under the Discord tab (the same list /help shows). */
+/** What every slash command does, behind the ? (the same list /help shows). */
 function renderCommands(commands) {
   el('commandList').innerHTML = commands.map(([command, what]) => `<dt>${escapeHtml(command)}</dt><dd>${escapeHtml(what)}</dd>`).join('');
 }
@@ -600,6 +620,12 @@ try {
   // storage blocked
 }
 
+// Commands and shortcuts; a click beside the window closes it too.
+el('helpBtn').addEventListener('click', () => el('help').showModal());
+el('help').addEventListener('click', (e) => {
+  if (e.target === el('help')) el('help').close();
+});
+
 // Tabs
 document.querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => {
@@ -611,6 +637,7 @@ document.querySelectorAll('.tab').forEach((tab) => {
     document.querySelectorAll('.tab-view').forEach((view) => {
       view.classList.toggle('active', view.id === `view-${target}`);
     });
+    loadFavourites();
   });
 });
 
@@ -651,8 +678,24 @@ function seekFromPointer(event, container) {
 el('scrubberTrack').addEventListener('click', (e) => seekFromPointer(e, el('scrubberTrack')));
 el('waveform').addEventListener('click', (e) => seekFromPointer(e, el('waveform')));
 
+/** Ten seconds back or ahead. */
+function seekBy(seconds) {
+  const track = latestState?.currentTrack;
+  if (!track?.duration) return;
+  const value = Math.max(0, Math.min(track.duration - 1, Math.floor(track.elapsed + seconds)));
+  apiPost('/api/player/control', { action: 'seek', value, actor: 'Keyboard' });
+}
+
+el('scrubberTrack').addEventListener('keydown', (e) => {
+  const step = { ArrowRight: 10, ArrowUp: 10, ArrowLeft: -10, ArrowDown: -10 }[e.key];
+  if (!step || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  seekBy(step);
+});
+
 // Keyboard shortcuts (Space = play/pause, / = focus add input, ArrowLeft/Right = seek ±10s)
 document.addEventListener('keydown', (e) => {
+  if (el('help').open) return;
   const active = document.activeElement;
   const isTyping = active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.isContentEditable;
 
@@ -662,7 +705,7 @@ document.addEventListener('keydown', (e) => {
   }
   // Leave typing, browser shortcuts (Alt+← is Back) and focused controls alone.
   if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (active?.closest('button, a, select, [role="tab"], [role="slider"]') && e.key !== '/') return;
+  if (active?.closest('button, a, select, summary, [role="tab"], [role="slider"]') && e.key !== '/') return;
 
   if (e.code === 'Space') {
     e.preventDefault();
@@ -671,20 +714,9 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     document.querySelector('.tab[data-tab="queue"]')?.click();
     el('webQueueInput')?.focus();
-  } else if (e.key === 'ArrowRight' && latestState?.currentTrack?.duration) {
+  } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault();
-    apiPost('/api/player/control', {
-      action: 'seek',
-      value: Math.min(latestState.currentTrack.duration - 1, latestState.currentTrack.elapsed + 10),
-      actor: 'Keyboard',
-    });
-  } else if (e.key === 'ArrowLeft' && latestState?.currentTrack) {
-    e.preventDefault();
-    apiPost('/api/player/control', {
-      action: 'seek',
-      value: Math.max(0, latestState.currentTrack.elapsed - 10),
-      actor: 'Keyboard',
-    });
+    seekBy(e.key === 'ArrowRight' ? 10 : -10);
   }
 });
 
@@ -1017,6 +1049,72 @@ function renderMine() {
 
   const fav = el('favoritesBtn');
   if (fav) fav.hidden = !mine.liked.length;
+  el('favouritesTab').hidden = !me();
+  favouritesKey = JSON.stringify([me(), mine.liked]);
+  loadFavourites();
+}
+
+// --- Favourites: your saved songs, newest first; fetched when the tab shows and they changed ---
+let favouritesKey = null; // what the list should show
+let favouritesShown = null; // what it shows
+
+async function loadFavourites() {
+  if (!el('view-favourites').classList.contains('active') || favouritesKey === favouritesShown) return;
+  const key = favouritesKey;
+  favouritesShown = key;
+  const res = await fetch(`/api/favorites?${new URLSearchParams({ user: currentUser })}`).then((r) => r.json()).catch(() => null);
+  if (key !== favouritesShown) return; // changed meanwhile: a newer answer is on its way
+  if (!res?.ok) {
+    favouritesShown = null; // asked again next time
+    el('favouritesList').innerHTML = '<li class="queue-empty">Could not load your favourites. Open this tab again in a moment.</li>';
+    return;
+  }
+  el('favouritesList').innerHTML = res.items.length
+    ? `
+      <li class="queue-heading">
+        <span>Your favourites <span class="queue-sum">· ${plural(res.items.length, 'song')}</span></span>
+        <button class="queue-clear" data-fav-all type="button" title="Queue your favourites, shuffled (50 at most)">Queue shuffled</button>
+      </li>${res.items.map((f) => {
+        const title = escapeHtml(f.title);
+        const favKey = escapeHtml(f.key);
+        return songRow(f, {
+          actions: `
+          <button class="row-icon-btn" data-fav-remove="${favKey}" data-title="${title}" type="button" aria-label="Remove ${title} from your favourites" title="Remove">${icon('remove')}</button>
+          <button class="row-icon-btn" data-fav-add="${favKey}" type="button" aria-label="Add ${title} to the queue" title="Add to the queue">${icon('again')}</button>`,
+        });
+      }).join('')}`
+    : `
+      <li class="queue-empty">
+        <div class="queue-empty-title">No favourites yet.</div>
+        <div class="queue-empty-hint">Tap the heart beside a song, or <code>/like</code> in Discord.</div>
+      </li>`;
+}
+
+el('favouritesList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const { favAdd, favRemove, title } = btn.dataset;
+  if (favRemove && !confirm(`Remove "${title}" from your favourites?`)) return;
+  btn.disabled = true; // one song per click, however long it takes
+  const res = favRemove
+    ? await apiPost('/api/profile/unlike', { key: favRemove, user: currentUser })
+    : await apiPost('/api/profile/favorites', { key: favAdd, user: currentUser });
+  btn.disabled = false;
+  el('favouritesStatus').textContent = res.ok ? (favRemove ? 'Removed.' : 'Added to the queue.') : res.error || res.reason;
+  if (res.ok && !favRemove) flashAdded(btn);
+});
+
+/** A tick in place of the button's icon for a moment: the queue itself is on another tab. */
+function flashAdded(btn) {
+  const before = btn.innerHTML;
+  btn.innerHTML = btn.dataset.favAdd ? icon('done') : 'Added';
+  btn.disabled = true;
+  btn.classList.add('done');
+  setTimeout(() => {
+    btn.classList.remove('done');
+    btn.innerHTML = before;
+    btn.disabled = false;
+  }, 1200);
 }
 
 el('likeBtn').addEventListener('click', () => apiPost('/api/profile/like', { user: currentUser }));
@@ -1027,13 +1125,18 @@ function renderSounds(names = []) {
   soundNames = names;
   renderMine();
   el('soundCount').textContent = names.length;
-  el('soundGrid').innerHTML = names.length
-    ? names.map((n) => {
+  // The field finds a sound as you type, and names a new one when you add a file.
+  const search = el('soundName').value.trim().toLowerCase();
+  const found = names.filter((n) => n.includes(search));
+  el('soundGrid').innerHTML = found.length
+    ? found.map((n) => {
       const name = escapeHtml(n);
       return `<div class="sound"><button class="sound-btn" type="button" data-sound="${name}" title="Play ${name}">${name}</button>`
         + `<button class="sound-remove" type="button" data-remove="${name}" aria-label="Remove ${name}" title="Remove" data-admin-only>×</button></div>`;
     }).join('')
-    : '<p class="sound-empty">No sounds yet. Add a short clip: anything up to 15 seconds.</p>';
+    : `<p class="sound-empty">${names.length
+      ? `No sound called "${escapeHtml(search)}". Add a file to make it one.`
+      : 'No sounds yet. Add a short clip: anything up to 15 seconds.'}</p>`;
 }
 
 function flashSound({ name, by }) {
@@ -1063,8 +1166,12 @@ async function uploadSound(file) {
     data = { ok: false, error: 'Connection lost. Try again in a moment.' };
   }
   soundStatus(data.ok ? `Added ${data.name}.` : data.error || 'That did not work.');
-  if (data.ok) el('soundName').value = '';
+  if (!data.ok) return;
+  el('soundName').value = '';
+  renderSounds(soundNames);
 }
+
+el('soundName').addEventListener('input', () => renderSounds(soundNames));
 
 el('soundAdd').addEventListener('click', () => el('soundFile').click());
 el('soundFile').addEventListener('change', (e) => {
@@ -1139,17 +1246,28 @@ soundView.addEventListener('drop', (e) => {
 // Initial waveform & SSE stream
 buildWaveform('idle');
 if (lyricsOn) showLyrics(true);
-requestAnimationFrame(drawBars);
+wakeBars();
 
-/** The signed-in Discord member, with a way out. Hidden without a Discord login. */
-function renderViewer(viewer) {
-  const link = el('viewer');
-  link.hidden = !viewer?.name;
-  if (link.hidden) return;
-  link.title = `Signed in as ${viewer.name} · sign out`;
-  link.setAttribute('aria-label', link.title);
+/** The signed-in Discord member: a small menu with their name and the way out. Hidden without a Discord login. */
+function renderViewer() {
+  // Settings, volumes, stopping and other people's songs are for admins (the server checks it too).
+  document.documentElement.toggleAttribute('data-admin', Boolean(viewer?.admin));
+  if (!viewer?.admin && el('view-system').classList.contains('active')) document.querySelector('.tab[data-tab="queue"]').click();
+  el('viewer').hidden = !viewer?.name;
+  if (!viewer?.name) return;
+  el('viewerName').textContent = viewer.name;
   el('viewerAvatar').src = /^https:\/\//.test(viewer.avatar ?? '') ? viewer.avatar : '';
 }
+
+// The account menu closes on a click elsewhere or Escape.
+document.addEventListener('click', (e) => {
+  if (!el('viewer').contains(e.target)) el('viewer').open = false;
+});
+el('viewer').addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !el('viewer').open) return;
+  el('viewer').open = false;
+  el('viewer').querySelector('summary').focus();
+});
 
 // The browser retries a dropped stream by itself, except after an HTTP error (a
 // restarting server, a proxy's 502): then it gives up, so we reconnect ourselves.
@@ -1166,11 +1284,10 @@ function connectEvents() {
     });
   on('snapshot', (snap) => {
     retryDelay = 1000;
-    viewerKey = snap.viewer?.id || snap.viewer?.name || null;
-    // Settings, Spotify and removing sounds are for admins (the server checks it too).
-    document.documentElement.toggleAttribute('data-admin', Boolean(snap.viewer?.admin));
+    viewer = snap.viewer;
+    viewerKey = viewer?.id || viewer?.name || null;
     profiles = snap.profiles ?? {};
-    renderViewer(snap.viewer);
+    renderViewer();
     renderListen(snap.listen);
     renderSounds(snap.sounds);
     el('version').textContent = snap.version ? `v${snap.version}` : '';

@@ -6,3 +6,11 @@ export class UserError extends Error {
     this.statusCode = 400;
   }
 }
+
+/** Something only admins (ADMIN_ROLE) may do; the HTTP layer answers it with 403. */
+export class AdminOnlyError extends UserError {
+  constructor(message = 'Only FleetSound admins can do that.') {
+    super(message);
+    this.statusCode = 403;
+  }
+}

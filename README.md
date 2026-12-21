@@ -47,7 +47,7 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **The party doesn't stop.** Autoplay keeps going with related songs when the queue runs out; *take turns* plays everyone's first song before anyone's second, so one playlist can't take over the night.
 - **Lyrics that follow along.** The line being sung lights up in the web remote; tap a line to jump there.
 - **Suggestions as you type.** `/play` and the web remote's search suggest your favourites and recent songs first, then YouTube's own searches.
-- **Favourites.** Heart a song (or `/like` it), and `/favorites` queues yours, shuffled.
+- **Favourites.** Heart a song (or `/like` it), and `/favorites` queues yours, shuffled. The web remote lists them, to queue or remove one by one.
 - **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week.
 - **Remembers.** The queue, volume and settings survive restarts and updates.
 - **Polite in chat.** One silent now-playing panel; mistakes are shown only to whoever made them.
@@ -131,7 +131,7 @@ Without them you can set `ACCESS_TOKEN` (one shared secret: open `/?token=…` o
 
 To share the remote outside your home network without opening ports, put it behind a tunnel such as Cloudflare Tunnel or Tailscale Funnel, and use that address as `PUBLIC_URL`.
 
-Everyone who gets in can play, skip, queue and use the soundboard. To keep the settings (handover policy), Spotify Connect (including its pairing link) and removing sounds to a few people, set `ADMIN_ROLE` to the name or id of a role in your server. The server's owner and the access token always count as admins.
+Everyone who gets in can play, pause, skip, queue, remove their own songs and use the soundboard. Set `ADMIN_ROLE` to the name or id of a role in your server to keep the rest to a few people: stopping, the volumes, clearing the queue and removing other people's songs, replacing or removing sounds, Spotify Connect (including its pairing link), the settings and the engine log. The same goes for the slash commands (`/stop`, `/leave`, `/clear`, `/volume <level>`, and `/remove` for someone else's song). The server's owner and the access token always count as admins.
 
 </details>
 
@@ -179,7 +179,7 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 | `PORT` | `3080` | Port of the web remote and API |
 | `DISCORD_CLIENT_SECRET` | | OAuth2 client secret: turns on Discord sign-in |
 | `PUBLIC_URL` | | Where people open the web remote, e.g. `https://music.example.com` |
-| `ADMIN_ROLE` | | A role in your server (name or id) whose members may change settings, Spotify Connect and remove sounds; empty: everyone who gets in |
+| `ADMIN_ROLE` | | A role in your server (name or id) whose members are admins (volumes, stopping, the whole queue, sounds, Spotify Connect, settings and the log); empty: everyone who gets in |
 | `ACCESS_TOKEN` | | A shared secret for the web remote and API; `/api/health` stays open |
 | `HANDOVER_POLICY` | `queue_priority` | When the queue and Spotify collide: `queue_priority`, `spotify_priority` or `strict_lock` |
 | `AUTO_DISCONNECT_SECONDS` | `300` | Seconds before leaving an empty voice channel (5–3600) |

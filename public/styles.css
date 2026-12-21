@@ -20,7 +20,6 @@
   --bg: #14171c;
   --surface: #1b1f26;
   --surface-hover: #232830;
-  --stage-bg: #f3f5f7;
   --stage-ink: #1a1f26;
   --stage-muted: rgba(26, 31, 38, 0.58);
   --stage-wave-idle: rgba(26, 31, 38, 0.28);
@@ -49,7 +48,6 @@
   --bg: #f6f7f9;
   --surface: #ffffff;
   --surface-hover: #eef0f3;
-  --stage-bg: #1d2229;
   --stage-ink: #f3f5f7;
   --stage-muted: rgba(243, 245, 247, 0.58);
   --stage-wave-idle: rgba(243, 245, 247, 0.28);
@@ -321,10 +319,6 @@ input:focus-visible {
   .panel-column {
     padding: 20px;
   }
-  .stage {
-    max-width: 340px;
-    margin: 0 auto;
-  }
 }
 
 /* Left Column: Sculptural Player */
@@ -336,12 +330,26 @@ input:focus-visible {
 }
 
 @media (max-width: 480px) {
+  .topbar-inner {
+    padding: 0 12px 0 16px;
+    gap: 12px;
+  }
   .topbar-divider,
   .source-label {
     display: none;
   }
+  .topbar-right {
+    gap: 4px;
+    min-width: 0;
+  }
   .status-pill {
+    min-width: 0;
+    margin-right: 6px;
     white-space: nowrap;
+  }
+  #voiceStatusText {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -365,6 +373,19 @@ input:focus-visible {
     inset 0 1px 0 var(--stage-sheen),
     0 30px 60px -32px rgba(0, 0, 0, 0.55);
   transition: background-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* One column: the stage is low, so the tabs show without scrolling. Lyrics get more room. */
+@media (max-width: 900px) {
+  .stage {
+    aspect-ratio: auto;
+    height: 104px;
+    padding: 0 24px;
+    border-radius: 20px;
+  }
+  .stage.show-lyrics {
+    height: 260px;
+  }
 }
 
 /* Liquid glass: a soft sheen across the top that swells a little with the bass */
@@ -432,18 +453,6 @@ input:focus-visible {
 
 #lyricsBtn[aria-pressed="true"] {
   color: var(--ink);
-}
-
-.stage-meta-top,
-.stage-meta-bottom {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.72rem;
-  font-weight: 500;
-  color: var(--stage-muted);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
 }
 
 .waveform {
@@ -725,10 +734,18 @@ input:focus-visible {
   margin-bottom: 24px;
 }
 
-/* Four tabs fit a phone only a little closer together. */
+/* Four tabs fit a phone closer together and without their counts; more of them scroll. */
 @media (max-width: 480px) {
   .tabs {
     gap: 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tab {
+    flex: none;
+  }
+  .tab .tab-count {
+    display: none;
   }
 }
 
@@ -761,7 +778,7 @@ input:focus-visible {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: 0;
   height: 1.5px;
   background: var(--ink);
 }
@@ -1152,52 +1169,64 @@ input:focus-visible {
   color: var(--ink-secondary);
 }
 
-.command-list {
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 0 14px;
+/* Commands and shortcuts */
+.help {
+  width: min(480px, calc(100vw - 32px));
+  max-height: min(640px, calc(100dvh - 32px));
+  margin: auto;
+  padding: 20px 24px 24px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--ink);
 }
 
-.command-list summary {
-  cursor: pointer;
-  list-style: none;
+.help::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.help form {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 11px 0;
-  font-size: 0.84rem;
-  font-weight: 500;
-  color: var(--ink-secondary);
 }
 
-.command-list summary::after {
-  content: "+";
-  color: var(--ink-tertiary);
+.help h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
 }
 
-.command-list[open] summary::after {
-  content: "−";
-}
-
-.command-list dl {
+.help dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px 18px;
-  padding: 4px 0 14px;
-  max-height: 260px;
-  overflow-y: auto;
+  padding: 12px 0 24px;
   font-size: 0.8rem;
 }
 
-.command-list dt {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.76rem;
-  color: var(--ink);
-  white-space: nowrap;
+.help dl:last-child {
+  padding-bottom: 0;
 }
 
-.command-list dd {
+.help dt {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+}
+
+.help dd {
   margin: 0;
-  color: var(--ink-tertiary);
+  color: var(--ink-secondary);
+}
+
+/* On a phone: what a command does goes under it. */
+@media (max-width: 480px) {
+  .help dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .help dd {
+    margin-bottom: 10px;
+  }
 }
 
 .chat-feed {
@@ -1480,7 +1509,6 @@ input:focus-visible {
   text-decoration: underline;
 }
 
-/* Simulator controls; Discord itself provides these in production. */
 /* Admin controls: only for admins (ADMIN_ROLE), hidden until the server says so. */
 :root:not([data-admin]) [data-admin-only] {
   display: none !important;
@@ -1512,14 +1540,25 @@ a:focus-visible,
   cursor: default;
 }
 
-/* Signed-in Discord member */
-.viewer {
-  display: inline-flex;
-  border-radius: 50%;
-  outline-offset: 2px;
+.row-icon-btn.done {
+  opacity: 1;
+  color: var(--status-ok);
 }
 
-.viewer[hidden] {
+/* Signed-in Discord member */
+.viewer {
+  position: relative;
+}
+
+.viewer summary {
+  display: flex;
+  list-style: none;
+  border-radius: 50%;
+  outline-offset: 2px;
+  cursor: pointer;
+}
+
+.viewer summary::-webkit-details-marker {
   display: none;
 }
 
@@ -1532,8 +1571,53 @@ a:focus-visible,
   transition: opacity 0.15s ease;
 }
 
-.viewer:hover img {
+.viewer summary:hover img,
+.viewer[open] img {
   opacity: 1;
+}
+
+.viewer-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 170px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 0.84rem;
+}
+
+.viewer-menu #viewerName {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-role {
+  padding: 1px 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+.viewer-menu a {
+  grid-column: 1 / -1;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  text-decoration: none;
+}
+
+.viewer-menu a:hover {
+  color: var(--ink);
 }
 
 .log-version {
@@ -1721,10 +1805,15 @@ a:focus-visible,
 }
 
 .sound-volume {
-  flex: 1 1 170px;
+  flex: 1 1 140px;
+  min-width: 0; /* a range input claims more width than it needs */
   max-width: 240px;
   padding-top: 0;
   gap: 8px;
+}
+
+.sound-volume input[type="range"] {
+  min-width: 40px;
 }
 
 .intro-pick select:hover {

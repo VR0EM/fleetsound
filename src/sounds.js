@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
-import { UserError } from './core/errors.js';
+import { AdminOnlyError, UserError } from './core/errors.js';
 
 /**
  * The soundboard: short sounds anyone signed in can upload and play over the music.
@@ -29,6 +29,8 @@ export function soundName(value) {
   }
   return name;
 }
+
+const taken = (name) => new AdminOnlyError(`There already is a sound called "${name}": pick another name. Only admins can replace it.`);
 
 /** Sounds as files in a folder. */
 export class SoundLibrary {
@@ -56,18 +58,20 @@ export class SoundLibrary {
     return this.#names.includes(name) ? path.join(this.dir, `${name}.ogg`) : null;
   }
 
-  async add(rawName, data) {
+  /** `replace`: whether an existing sound of that name may be overwritten. */
+  async add(rawName, data, { replace = false } = {}) {
     const name = soundName(rawName);
     if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
       throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
     }
     // One upload at a time: loudness normalising is heavy, and the music must not stutter.
-    const turn = this.#queue.then(() => this.#store(name, data));
+    const turn = this.#queue.then(() => this.#store(name, data, replace));
     this.#queue = turn.catch(() => {});
     return turn;
   }
 
-  async #store(name, data) {
+  async #store(name, data, replace) {
+    if (!replace && this.#names.includes(name)) throw taken(name); // here, so two uploads at once can't both pass
     const tag = crypto.randomUUID(); // never the files of another upload
     const upload = path.join(this.dir, `.upload-${tag}`);
     const out = path.join(this.dir, `.${tag}.ogg`);
@@ -124,8 +128,9 @@ export class SimSoundLibrary {
     return this.#names.includes(name) ? `sim:${name}` : null;
   }
 
-  async add(rawName) {
+  async add(rawName, _data, { replace = false } = {}) {
     const name = soundName(rawName);
+    if (!replace && this.#names.includes(name)) throw taken(name);
     if (!this.#names.includes(name)) this.#names = [...this.#names, name].sort();
     return name;
   }
@@ -199,8 +204,8 @@ export class Soundboard {
     return { ok: true };
   }
 
-  async add(rawName, data, by) {
-    const name = await this.library.add(rawName, data);
+  async add(rawName, data, by, options) {
+    const name = await this.library.add(rawName, data, options);
     this.eventBus.log('sounds', `${by} added the sound "${name}".`, 'success');
     this.eventBus.emit('sounds', this.list());
     return { ok: true, name };

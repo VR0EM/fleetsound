@@ -1,4 +1,4 @@
-import { UserError } from '../core/errors.js';
+import { AdminOnlyError, UserError } from '../core/errors.js';
 import { LOOP_MODES, shuffled } from '../core/audioEngine.js';
 
 export const COMMAND_HELP = [
@@ -10,18 +10,23 @@ export const COMMAND_HELP = [
   ['/queue', 'What is up next'],
   ['/shuffle', 'Shuffle the queue'],
   ['/loop [off|track|queue]', 'Repeat the song or the queue'],
-  ['/remove <number> · /clear', 'Remove one song, or all'],
-  ['/volume <0-100>', 'Show or set the volume'],
-  ['/stop', 'Stop (the queue stays)'],
+  ['/remove <number> · /clear', 'Remove a song of yours, or (admins) all'],
+  ['/volume <0-100>', 'Show, or (admins) set the volume'],
+  ['/stop', 'Stop; the queue stays (admins)'],
   ['/autoplay', 'Keep playing related songs when the queue runs out (on/off)'],
   ['/turns', 'Take turns: everyone\'s first song before anyone\'s second (on/off)'],
-  ['/join · /leave', 'Bring FleetSound in, or send it away'],
+  ['/join · /leave', 'Bring FleetSound in, or (admins) send it away'],
   ['/sound <name>', 'Play a soundboard sound over the music'],
   ['/soundboard', 'Post the soundboard as buttons'],
   ['/intro [sound|off]', 'The sound that plays when you join voice'],
   ['/like · /favorites', 'Save the song that plays, or queue your favourites'],
   ['/recap', 'The last seven days in music'],
 ];
+
+// Only for admins (ADMIN_ROLE), as in the Web UI. /leave ends the music for everyone, like
+// /stop; /volume without a number only shows it.
+const ADMIN_COMMANDS = new Set(['/stop', '/clear', '/leave']);
+const forAdmins = (cmd, arg) => ADMIN_COMMANDS.has(cmd) || (cmd === '/volume' && arg !== '');
 
 const LOOP_LABEL = { off: 'Repeat off', track: 'Repeating this song', queue: 'Repeating the queue' };
 
@@ -106,8 +111,11 @@ export class DiscordAdapter {
     return msg;
   }
 
-  /** `user` is who is shown; `id` their Discord id, which intros and favourites belong to. */
-  async handleCommand(user, rawCommand, id = null) {
+  /**
+   * `user` is who is shown; `id` their Discord id, which their intro, favourites and songs in
+   * the queue belong to; `admin` whether they may use the commands for admins.
+   */
+  async handleCommand(user, rawCommand, id = null, admin = false) {
     const input = String(rawCommand || '').trim();
     if (!input) return { ok: false, reply: 'Empty command.' };
 
@@ -118,7 +126,8 @@ export class DiscordAdapter {
 
     let result;
     try {
-      result = await this.#run(cmd, arg, user, id ? { id, name: user } : user);
+      if (!admin && forAdmins(cmd, arg)) throw new AdminOnlyError();
+      result = await this.#run(cmd, arg, user, id ? { id, name: user } : user, { id, name: user, admin });
     } catch (err) {
       if (!(err instanceof UserError)) throw err;
       result = { ok: false, reply: err.message };
@@ -173,14 +182,14 @@ export class DiscordAdapter {
     };
   }
 
-  async #run(cmd, arg, user, who) {
+  async #run(cmd, arg, user, who, by) {
     const engine = this.engine;
     const refused = (res) => ({ ok: false, reply: res.reason ?? 'That did not work.' });
 
     switch (cmd) {
       case '/play': {
         if (!arg) return { ok: false, reply: 'Usage: /play <search, YouTube link or Spotify link>' };
-        const res = await engine.enqueue(arg, user, 'discord');
+        const res = await engine.enqueue(arg, user, 'discord', by.id);
         const [first] = res.added;
         if (res.added.length > 1) {
           return {
@@ -266,7 +275,7 @@ export class DiscordAdapter {
       case '/remove': {
         const position = Number(arg);
         if (!Number.isInteger(position) || position < 1) return { ok: false, reply: 'Usage: /remove <number from /queue>' };
-        const res = engine.removeAt(position, user);
+        const res = engine.removeAt(position, user, by);
         return res.ok ? { reply: `Removed "${res.removed.title}".` } : refused(res);
       }
 
@@ -356,7 +365,7 @@ export class DiscordAdapter {
         if (!saved.length) return { ok: false, reply: 'No favourites yet: /like saves the song that plays.' };
         // Shuffled, and at most 50 at a time.
         const picked = shuffled(saved).slice(0, 50);
-        const res = engine.enqueueSaved(picked, user);
+        const res = engine.enqueueSaved(picked, user, by.id);
         return {
           reply: `Queued ${res.added.length} of ${user}'s favourites.`,
           card: { title: `${user}'s favourites`, description: `${res.added.length} songs, shuffled${saved.length > 50 ? ` (50 of ${saved.length})` : ''}.` },
@@ -386,7 +395,7 @@ export class DiscordAdapter {
           card: {
             title: 'FleetSound commands',
             description: COMMAND_HELP.map(([c, d]) => `\`${c}\` ${d}`).join('\n'),
-            footer: 'Only you see this · the web remote lists them too, under Discord',
+            footer: 'Only you see this · the web remote lists them too, behind the ?',
           },
         };
 

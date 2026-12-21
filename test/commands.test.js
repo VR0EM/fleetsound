@@ -19,7 +19,7 @@ describe('Commands', () => {
   let discord;
   afterEach(() => engine?.destroy());
 
-  const run = async (text) => discord.handleCommand('Sam', text);
+  const run = async (text) => discord.handleCommand('Sam', text, null, true); // as an admin
   const fill = async () => {
     for (const q of ['lofi', 'synthwave', 'house', 'tavern']) await engine.enqueue(q, 'Sam');
   };

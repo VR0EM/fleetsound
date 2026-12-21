@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { EventBus } from './core/eventBus.js';
-import { UserError } from './core/errors.js';
+import { AdminOnlyError, UserError } from './core/errors.js';
 import { AudioEngine, shuffled } from './core/audioEngine.js';
 import { YtDlpAdapter } from './adapters/ytDlpAdapter.js';
 import { SpotifyAdapter } from './adapters/spotifyAdapter.js';
@@ -13,14 +13,13 @@ import { createAuth } from './auth.js';
 import { keepState, loadState } from './store.js';
 import { Diary } from './recap.js';
 import { MAX_UPLOAD_BYTES, SimSoundLibrary, SoundLibrary, Soundboard } from './sounds.js';
-import { Profiles } from './profiles.js';
+import { Profiles, songKey } from './profiles.js';
 import { Lyrics, SimLyrics } from './lyrics.js';
 import { Suggestions } from './suggest.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY_BYTES = 64 * 1024;
-const SSE_HEARTBEAT_MS = 25_000;
 // A stalled SSE client (a sleeping laptop, a dead proxy) is dropped before its buffer grows.
 const SSE_MAX_BUFFERED_BYTES = 1024 * 1024;
 
@@ -158,7 +157,7 @@ async function createAdapters(config, eventBus) {
   };
 }
 
-export async function createApp(config) {
+export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   const eventBus = new EventBus();
   const { ytDlp, spotify, output } = await createAdapters(config, eventBus);
   const engine = new AudioEngine({ eventBus, ytDlp, spotify, output, config });
@@ -198,10 +197,15 @@ export async function createApp(config) {
   // pairing link is for admins only: whoever opens it logs their own account in.
   const forEveryone = (state) => (state.spotify?.pairing ? { ...state, spotify: { ...state.spotify, pairing: null } } : state);
   eventBus.subscribe((event, payload) => {
-    if (!sseClients.size) return;
+    if (!sseClients.size || (event === 'discord' && config.mode !== 'simulation')) return;
+    if (event === 'profiles') {
+      for (const client of sseClients) client.send('profiles', ownProfiles(client.viewer)); // each their own
+      return;
+    }
     const message = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
     const shared = event === 'state' && payload.spotify?.pairing ? `event: ${event}\ndata: ${JSON.stringify(forEveryone(payload))}\n\n` : message;
-    for (const { res, admin } of sseClients) {
+    for (const { res, viewer: { admin } } of sseClients) {
+      if (event === 'log' && !admin) continue; // the engine log is for admins
       if (res.writableLength > SSE_MAX_BUFFERED_BYTES) res.destroy();
       else res.write(admin ? message : shared);
     }
@@ -224,11 +228,20 @@ export async function createApp(config) {
     return userName(user, 'You (Admin)');
   };
 
-  // Settings, Spotify and removing sounds: only for admins (ADMIN_ROLE; everyone when unset).
+  // The intro and favourites `viewer` gets to see: their own (in the simulation, everyone's,
+  // as you can act as anyone there).
+  const ownProfiles = (viewer) => {
+    if (config.mode !== 'production') return profiles.summary();
+    return viewer.name ? profiles.summary({ id: viewer.id, name: viewer.name }) : {};
+  };
+
+  // Settings, volumes, stopping, the whole queue, Spotify and removing sounds: only for
+  // admins (ADMIN_ROLE; everyone when unset).
+  const requireAdmin = (viewer) => {
+    if (!viewer.admin) throw new AdminOnlyError();
+  };
   const adminOnly = (handler) => (body, viewer) => {
-    if (!viewer.admin) {
-      throw Object.assign(new UserError(`Only FleetSound admins (the "${config.adminRole}" role) can do that.`), { statusCode: 403 });
-    }
+    requireAdmin(viewer);
     return handler(body, viewer);
   };
 
@@ -243,28 +256,29 @@ export async function createApp(config) {
     viewer,
     listen: { available: Boolean(broadcast), listeners: broadcast?.listeners ?? 0 },
     sounds: soundboard.list(),
-    profiles: profiles.summary(),
+    profiles: ownProfiles(viewer),
     engine: viewer.admin ? engine.getState() : forEveryone(engine.getState()),
-    discordMessages: discord.getMessages(),
+    discordMessages: config.mode === 'simulation' ? discord.getMessages() : [], // only the simulation shows them
     commands: COMMAND_HELP,
-    logs: eventBus.logs,
+    logs: viewer.admin ? eventBus.logs : [],
   });
 
   const routes = {
     'POST /api/discord/command': simOnly(({ user, command }, viewer) =>
-      discord.handleCommand(actor(viewer, user, 'Alex'), text(command, 'command', { max: 500 }))),
+      discord.handleCommand(actor(viewer, user, 'Alex'), text(command, 'command', { max: 500 }), null, viewer.admin)),
 
     'POST /api/queue/add': ({ query, user }, viewer) =>
-      engine.enqueue(text(query, 'query', { max: 500 }), actor(viewer, user, 'You (Web UI)'), 'web_ui'),
+      engine.enqueue(text(query, 'query', { max: 500 }), actor(viewer, user, 'You (Web UI)'), 'web_ui', viewer.id),
 
-    'POST /api/queue/remove': ({ id }) => engine.removeFromQueue(text(id, 'id')),
+    'POST /api/queue/remove': ({ id }, viewer) => engine.removeFromQueue(text(id, 'id'), actor(viewer, undefined, 'Web UI'), viewer),
 
-    'POST /api/queue/clear': (_body, viewer) => engine.clearQueue(actor(viewer, undefined, 'Web UI')),
+    'POST /api/queue/clear': adminOnly((_body, viewer) => engine.clearQueue(actor(viewer, undefined, 'Web UI'))),
 
     'POST /api/queue/move': ({ id, to }) => engine.moveInQueue(text(id, 'id'), number(to, 'to')),
 
     'POST /api/player/control': ({ action, value, actor: name }, viewer) => {
       const who = actor(viewer, name, 'Web UI');
+      if (action === 'stop' || action === 'volume') requireAdmin(viewer);
       switch (oneOf(action, 'action', ['toggle', 'next', 'prev', 'stop', 'shuffle', 'loop', 'volume', 'seek'])) {
         case 'toggle': return engine.togglePause(who);
         case 'next': return engine.skip(who);
@@ -290,7 +304,7 @@ export async function createApp(config) {
 
     'POST /api/sounds/stop': (_body, viewer) => soundboard.stop(actor(viewer, undefined, 'Web UI')),
 
-    'POST /api/sounds/volume': ({ value }, viewer) => engine.setSoundVolume(number(value, 'value'), actor(viewer, undefined, 'Web UI')),
+    'POST /api/sounds/volume': adminOnly(({ value }, viewer) => engine.setSoundVolume(number(value, 'value'), actor(viewer, undefined, 'Web UI'))),
 
     'POST /api/sounds/remove': adminOnly(({ name }, viewer) => soundboard.remove(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI'))),
 
@@ -300,11 +314,17 @@ export async function createApp(config) {
 
     'POST /api/profile/like': ({ user }, viewer) => profiles.toggleFavorite(person(viewer, user), engine.currentTrack),
 
-    'POST /api/profile/favorites': ({ user }, viewer) => {
+    'POST /api/profile/unlike': ({ key, user }, viewer) => {
       const who = person(viewer, user);
-      const saved = shuffled(profiles.favorites(who)).slice(0, 50);
+      return profiles.toggleFavorite(who, profiles.favorite(who, text(key, 'key', { max: 1000 })));
+    },
+
+    // One of your favourites, or without a key a shuffled lot of them.
+    'POST /api/profile/favorites': ({ key, user }, viewer) => {
+      const who = person(viewer, user);
+      const saved = key === undefined ? shuffled(profiles.favorites(who)).slice(0, 50) : [profiles.favorite(who, text(key, 'key', { max: 1000 }))];
       if (!saved.length) throw new UserError('No favourites yet: the heart saves the song that plays.');
-      return engine.enqueueSaved(saved, who.name ?? who);
+      return engine.enqueueSaved(saved, who.name ?? who, viewer.id);
     },
 
     'POST /api/settings/policy': adminOnly(({ policy }) => engine.setHandoverPolicy(policy)),
@@ -339,11 +359,19 @@ export async function createApp(config) {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot(viewer))}\n\n`);
+    const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    send('snapshot', snapshot(viewer));
 
-    // Comment lines keep reverse proxies from closing an idle stream.
-    const heartbeat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
-    const client = { res, heartbeat, admin: viewer.admin };
+    // Comment lines keep reverse proxies from closing an idle stream. Meanwhile, someone who
+    // became an admin, or no longer is one, gets the page that goes with it.
+    const heartbeat = setInterval(async () => {
+      res.write(': ping\n\n');
+      const admin = await auth.isAdmin(viewer);
+      if (admin === viewer.admin || !sseClients.has(client)) return;
+      viewer.admin = admin;
+      send('snapshot', snapshot(viewer));
+    }, sseHeartbeatMs);
+    const client = { res, heartbeat, viewer, send };
     sseClients.add(client);
 
     const cleanup = () => {
@@ -422,6 +450,11 @@ export async function createApp(config) {
         return sendJson(res, 200, { ok: true, items: await suggestions.for(query, who) });
       }
 
+      if (req.method === 'GET' && pathname === '/api/favorites') {
+        const saved = profiles.favorites(person(viewer, url.searchParams.get('user') ?? undefined)).reverse(); // newest first
+        return sendJson(res, 200, { ok: true, items: saved.map((f) => ({ key: songKey(f), title: f.title, artist: f.artist, duration: f.duration, thumbnail: f.thumbnail })) });
+      }
+
       if (req.method === 'GET' && pathname === '/api/lyrics') {
         const track = engine.currentTrack;
         const lines = await lyrics.get(track);
@@ -431,7 +464,7 @@ export async function createApp(config) {
 
       if (req.method === 'POST' && pathname === '/api/sounds/upload') {
         const name = text(url.searchParams.get('name') ?? undefined, 'name', { max: 40 });
-        return sendJson(res, 200, await soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI')));
+        return sendJson(res, 200, await soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI'), { replace: viewer.admin }));
       }
 
       const route = routes[`${req.method} ${pathname}`];

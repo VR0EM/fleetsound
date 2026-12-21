@@ -1,4 +1,4 @@
-import { UserError } from './errors.js';
+import { AdminOnlyError, UserError } from './errors.js';
 import { cleanTrack, plain } from './titles.js';
 
 export const HANDOVER_POLICIES = ['queue_priority', 'spotify_priority', 'strict_lock'];
@@ -263,7 +263,8 @@ export class AudioEngine {
     this.#broadcast();
   }
 
-  async enqueue(input, requestedBy = 'Alex', sourceHint = 'discord') {
+  /** `requesterId`: the Discord id of who asks, when known; their songs stay theirs under a new nickname. */
+  async enqueue(input, requestedBy = 'Alex', sourceHint = 'discord', requesterId = null) {
     if (typeof input !== 'string' || !input.trim()) {
       throw new UserError('Query or URL cannot be empty.');
     }
@@ -294,20 +295,23 @@ export class AudioEngine {
       addedTracks.push(...[].concat(await this.ytDlp.resolveQuery(input, requestedBy, origin)));
     }
 
-    return this.#queueUp(addedTracks, requestedBy);
+    return this.#queueUp(addedTracks, requestedBy, requesterId);
   }
 
   /** Songs already known (favourites): queued as they are, without looking them up again. */
-  enqueueSaved(saved, requestedBy) {
+  enqueueSaved(saved, requestedBy, requesterId = null) {
     if (!this.voiceChannel.connected) {
       if (this.output.live) throw new UserError('FleetSound is not in a voice channel. Use /play or /join in Discord.');
       this.joinVoice();
     }
-    return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy);
+    return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy, requesterId);
   }
 
-  #queueUp(addedTracks, requestedBy) {
-    for (const track of addedTracks) this.#add(track);
+  #queueUp(addedTracks, requestedBy, requesterId) {
+    for (const track of addedTracks) {
+      if (requesterId) track.requesterId = requesterId;
+      this.#add(track);
+    }
 
     if (this.activeSource === 'SPOTIFY_CONNECT' && !this.isPlaying && this.handoverPolicy !== 'strict_lock') {
       // Spotify is paused: nothing to interrupt, so the queue starts.
@@ -608,16 +612,20 @@ export class AudioEngine {
   }
 
   /** Remove by 1-based position in the queue, as people see it in /queue. */
-  removeAt(position, actor = 'Web UI') {
+  removeAt(position, actor = 'Web UI', by = undefined) {
     const track = this.queue[position - 1];
     if (!track) return { ok: false, reason: `There is no song number ${position} in the queue.` };
-    this.removeFromQueue(track.id, actor);
+    this.removeFromQueue(track.id, actor, by);
     return { ok: true, removed: track };
   }
 
-  removeFromQueue(trackId, actor = 'Web UI') {
+  /** `by` ({ id, name, admin }): admins remove any song, everyone else only their own. */
+  removeFromQueue(trackId, actor = 'Web UI', by = { admin: true }) {
     const idx = this.queue.findIndex((t) => t.id === trackId);
     if (idx === -1) return { ok: false };
+    const { requesterId, requestedBy } = this.queue[idx];
+    const own = requesterId ? requesterId === by.id : requestedBy === by.name;
+    if (!by.admin && !own) throw new AdminOnlyError('You can only remove your own songs; admins can remove any.');
     const [removed] = this.queue.splice(idx, 1);
     this.eventBus.log('engine', `Removed "${removed.title}" from queue (${actor}).`, 'info');
     this.#broadcast();

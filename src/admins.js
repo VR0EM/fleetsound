@@ -1,0 +1,45 @@
+/**
+ * Who counts as a FleetSound admin: members with ADMIN_ROLE (a role's name or id) and the
+ * server's owner; everyone when no role is set.
+ */
+
+const KEEP_MS = 60_000; // asked of Discord at most once a minute per person, so a new role counts soon
+const RETRY_MS = 10_000; // after a hiccup
+const UNKNOWN_MEMBER = new Set([10007, 10013]); // Discord's own "no such member" and "no such user"
+
+export class Admins {
+  #known = new Map(); // user id → { admin, until }
+
+  constructor({ role, fetchMember, now = Date.now }) {
+    this.role = role;
+    this.fetchMember = fetchMember; // (userId) → a fresh member
+    this.now = now;
+  }
+
+  /** For a member whose roles are known already, as with every Discord command. */
+  has(member) {
+    if (!this.role) return true;
+    if (!member) return false;
+    const wanted = this.role.toLowerCase();
+    return member.id === member.guild.ownerId || member.roles.cache.some((r) => r.id === this.role || r.name.toLowerCase() === wanted);
+  }
+
+  /** For someone known by id only, as in the Web UI. */
+  async check(userId) {
+    if (!this.role) return true;
+    const known = this.#known.get(userId);
+    if (known && this.now() < known.until) return known.admin;
+    let admin;
+    let keep = KEEP_MS;
+    try {
+      admin = this.has(await this.fetchMember(userId));
+    } catch (err) {
+      // Really gone, or could Discord just not say? Then the last answer stands a little longer.
+      const gone = UNKNOWN_MEMBER.has(err.code);
+      admin = gone ? false : known?.admin ?? false;
+      if (!gone) keep = RETRY_MS;
+    }
+    this.#known.set(userId, { admin, until: this.now() + keep });
+    return admin;
+  }
+}

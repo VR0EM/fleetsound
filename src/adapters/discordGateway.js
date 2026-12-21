@@ -1,5 +1,7 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
 
+import { Admins } from '../admins.js';
+
 /** Slash commands registered in the guild. /jam stays in the Spotify app. */
 export const COMMANDS = [
   new SlashCommandBuilder()
@@ -216,22 +218,10 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       .catch((err) => eventBus.log('discord', `Could not post the recap: ${err.message}`, 'warn'));
   }
 
-  // --- Admins ----------------------------------------------------------------------------
-  // ADMIN_ROLE (a role's name or id) marks who may change settings; the server's owner always
-  // may. Asked of Discord at most once a minute per person, so a new role counts soon.
-  const admins = new Map(); // user id → { admin, at }
-  async function isAdmin(guild, userId) {
-    if (!config.adminRole) return true;
-    const known = admins.get(userId);
-    if (known && Date.now() - known.at < 60_000) return known.admin;
-    const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
-    const wanted = config.adminRole.toLowerCase();
-    const admin = Boolean(
-      member && (member.id === guild.ownerId || member.roles.cache.some((r) => r.id === config.adminRole || r.name.toLowerCase() === wanted))
-    );
-    admins.set(userId, { admin, at: Date.now() });
-    return admin;
-  }
+  const admins = new Admins({
+    role: config.adminRole,
+    fetchMember: (userId) => client.guilds.cache.get(config.discordGuildId).members.fetch({ user: userId, force: true }),
+  });
 
   // --- Discord events ------------------------------------------------------------------
   client.once(Events.ClientReady, async () => {
@@ -248,7 +238,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
           const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
           return member && { id: member.id, name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
         },
-        isAdmin: (userId) => isAdmin(guild, userId),
+        isAdmin: (userId) => admins.check(userId),
       });
       await guild.commands.set(COMMANDS);
       eventBus.log('discord', `Logged in as ${client.user.tag}; ${COMMANDS.length} commands ready in ${guild.name}.`, 'success');
@@ -309,14 +299,14 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
 
     if (sound) {
       // The soundboard message stays as it is; only mistakes get an answer.
-      const res = await discord.handleCommand(member.displayName, `/sound ${sound}`, member.id);
+      const res = await discord.handleCommand(member.displayName, `/sound ${sound}`, member.id, admins.has(member));
       if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
       return interaction.deferUpdate();
     }
 
     panel.channel = interaction.channel;
     const text = action === 'toggle' ? (engine.isPlaying ? '/pause' : '/resume') : `/${action}`;
-    const res = await discord.handleCommand(member.displayName, text, member.id);
+    const res = await discord.handleCommand(member.displayName, text, member.id, admins.has(member));
     if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
     return interaction.deferUpdate(); // the panel itself shows the change
   }
@@ -370,7 +360,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       }
 
       const [res] = await Promise.all([
-        name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction), member.id),
+        name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction), member.id, admins.has(member)),
         joining,
         deferring,
       ]);

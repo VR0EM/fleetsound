@@ -40,9 +40,21 @@
 
         <span class="source-label" id="activeSourceLabel">Standby</span>
 
-        <a class="viewer" id="viewer" href="/auth/logout" hidden>
-          <img id="viewerAvatar" alt="" width="22" height="22" />
-        </a>
+        <details class="viewer" id="viewer" hidden>
+          <summary aria-label="Your account"><img id="viewerAvatar" alt="" width="22" height="22" /></summary>
+          <div class="viewer-menu">
+            <span id="viewerName"></span>
+            <span class="viewer-role" data-admin-only>Admin</span>
+            <a href="/auth/logout">Sign out</a>
+          </div>
+        </details>
+
+        <button class="icon-btn" id="helpBtn" type="button" aria-label="Commands and shortcuts" title="Commands and shortcuts">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.4 9.3a2.7 2.7 0 0 1 5.2.9c0 1.8-2.6 2.2-2.6 3.8M12 17v.01" />
+          </svg>
+        </button>
 
         <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
           <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -61,18 +73,8 @@
     <!-- LEFT COLUMN: SCULPTURAL AUDIO PLAYER -->
     <section class="player-column" aria-label="Player">
       <div class="stage" id="waveformStage">
-        <div class="stage-meta-top">
-          <span id="stageEngine">Standby</span>
-          <span id="stageBitrate">0 ads</span>
-        </div>
-
         <div class="waveform" id="waveform" aria-hidden="true"></div>
         <div class="lyrics" id="lyrics" aria-live="off" hidden></div>
-
-        <div class="stage-meta-bottom">
-          <span id="stagePipeline">Headless PCM · 48kHz</span>
-          <span id="stageRam">– MB RAM</span>
-        </div>
       </div>
 
       <div class="track-header">
@@ -154,7 +156,7 @@
           </svg>
         </button>
 
-        <button class="transport-btn" data-player-action="stop" type="button" aria-label="Stop" title="Stop playback">
+        <button class="transport-btn" data-player-action="stop" data-admin-only type="button" aria-label="Stop" title="Stop playback">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <rect x="5" y="5" width="14" height="14" rx="2" />
           </svg>
@@ -169,20 +171,21 @@
         </button>
       </div>
 
-      <div class="volume-row">
+      <div class="volume-row" data-admin-only>
         <svg class="volume-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
           <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
           <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
         </svg>
-        <input type="range" id="volumeSlider" min="0" max="100" value="75" aria-label="Volume" />
+        <label class="field-label" for="volumeSlider">Music</label>
+        <input type="range" id="volumeSlider" min="0" max="100" value="75" aria-label="Music volume" />
         <span class="volume-value" id="volumeValue">75%</span>
       </div>
 
       <div class="disconnect-notice hidden" id="disconnectNotice" role="status" aria-live="polite"></div>
     </section>
 
-    <!-- RIGHT COLUMN: WORKSPACE TABS (QUEUE / DISCORD / SYSTEM) -->
+    <!-- RIGHT COLUMN: WORKSPACE TABS (QUEUE / SOUNDS / FAVOURITES / SYSTEM) -->
     <section class="panel-column" aria-label="Controls">
       <nav class="tabs" role="tablist">
         <button class="tab active" role="tab" aria-selected="true" data-tab="queue" type="button">
@@ -191,15 +194,18 @@
         <button class="tab" role="tab" aria-selected="false" data-tab="sounds" type="button">
           Sounds <span class="tab-count" id="soundCount">0</span>
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="discord" type="button">
+        <button class="tab" role="tab" aria-selected="false" data-tab="favourites" id="favouritesTab" type="button" hidden>
+          Favourites
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="discord" data-sim-only type="button">
           Discord
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="system" type="button">
+        <button class="tab" role="tab" aria-selected="false" data-tab="system" data-admin-only type="button">
           System
         </button>
       </nav>
 
-      <!-- TAB 1: QUEUE -->
+      <!-- QUEUE -->
       <div class="tab-view active" id="view-queue" role="tabpanel">
         <form class="inline-form" id="webQueueForm">
           <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -238,7 +244,7 @@
       <!-- SOUNDBOARD -->
       <div class="tab-view" id="view-sounds" role="tabpanel">
         <div class="inline-form">
-          <input type="text" id="soundName" maxlength="32" aria-label="Name for a new sound" placeholder="Name a new sound, or drop a file here" autocomplete="off" />
+          <input type="text" id="soundName" maxlength="32" aria-label="Find a sound, or name a new one" placeholder="Find a sound, or name a new one" autocomplete="off" />
           <input type="file" id="soundFile" accept="audio/*,video/*" hidden />
           <button type="button" class="btn-subtle" id="soundAdd">Add file</button>
         </div>
@@ -249,11 +255,8 @@
             Your intro
             <select id="introSelect" aria-label="The sound that plays when you join voice"></select>
           </label>
-          <div class="volume-row sound-volume" title="The soundboard's own volume, apart from the music's">
-            <svg class="volume-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-            </svg>
+          <div class="volume-row sound-volume" data-admin-only title="The soundboard's own volume, apart from the music's">
+            <label class="field-label" for="soundVolume">Sounds</label>
             <input type="range" id="soundVolume" min="0" max="200" step="5" value="100" aria-label="Soundboard volume" />
             <span class="volume-value" id="soundVolumeValue">100%</span>
           </div>
@@ -261,13 +264,15 @@
         </div>
       </div>
 
-      <!-- TAB 2: DISCORD MULTI-USER SIMULATOR -->
+      <!-- YOUR FAVOURITES -->
+      <div class="tab-view" id="view-favourites" role="tabpanel">
+        <p class="visually-hidden" id="favouritesStatus" aria-live="polite"></p>
+        <ul class="queue-list" id="favouritesList"></ul>
+      </div>
+
+      <!-- DISCORD MULTI-USER SIMULATOR (in production, Discord itself is this tab) -->
       <div class="tab-view" id="view-discord" role="tabpanel">
-        <details class="command-list">
-          <summary>Slash commands</summary>
-          <dl id="commandList"></dl>
-        </details>
-        <div class="member-bar" data-sim-only>
+        <div class="member-bar">
           <span class="field-label">Send as</span>
           <div class="segmented" id="userPills">
             <button class="seg-btn active" data-user="You (Admin)" type="button">You</button>
@@ -279,7 +284,7 @@
 
         <div class="chat-feed" id="chatFeed"></div>
 
-        <div class="quick-prompts" data-sim-only>
+        <div class="quick-prompts">
           <button class="prompt-link" data-cmd="/play synthwave" type="button">/play synthwave</button>
           <button class="prompt-link" data-cmd="/play https://open.spotify.com/track/overpass" type="button">Spotify track</button>
           <button class="prompt-link" data-cmd="/play https://open.spotify.com/playlist/chill" type="button">Spotify playlist</button>
@@ -287,7 +292,7 @@
           <button class="prompt-link" data-cmd="/queue" type="button">/queue</button>
         </div>
 
-        <form class="inline-form" id="discordForm" data-sim-only>
+        <form class="inline-form" id="discordForm">
           <span class="slash-prefix">/</span>
           <input
             type="text"
@@ -300,7 +305,7 @@
         </form>
       </div>
 
-      <!-- TAB 3: SYSTEM (SPOTIFY CONNECT, HANDOVER, COOKIES, LOG) -->
+      <!-- SYSTEM (SPOTIFY CONNECT, HANDOVER, COOKIES, LOG) -->
       <div class="tab-view" id="view-system" role="tabpanel">
         <div class="settings-list">
           <div class="setting-row" id="spotifyRow">
@@ -341,6 +346,13 @@
             </div>
           </div>
 
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Audio</div>
+              <div class="setting-desc" id="audioDesc"></div>
+            </div>
+          </div>
+
           <div class="setting-row" data-sim-only>
             <div class="setting-info">
               <div class="setting-title">Voice channel simulation</div>
@@ -360,6 +372,22 @@
       </div>
     </section>
   </main>
+
+  <dialog class="help" id="help" aria-labelledby="helpTitle">
+    <form method="dialog">
+      <h2 id="helpTitle">Commands in Discord</h2>
+      <button class="icon-btn" type="submit" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+      </button>
+    </form>
+    <dl id="commandList"></dl>
+    <h2>Keys on this page</h2>
+    <dl>
+      <dt>Space</dt><dd>Play or pause</dd>
+      <dt>← →</dt><dd>Ten seconds back or ahead</dd>
+      <dt>/</dt><dd>Search a song</dd>
+    </dl>
+  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>
