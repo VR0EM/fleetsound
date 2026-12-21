@@ -1025,7 +1025,7 @@ function renderSounds(names = []) {
     ? names.map((n) => {
       const name = escapeHtml(n);
       return `<div class="sound"><button class="sound-btn" type="button" data-sound="${name}" title="Play ${name}">${name}</button>`
-        + `<button class="sound-remove" type="button" data-remove="${name}" aria-label="Remove ${name}" title="Remove">×</button></div>`;
+        + `<button class="sound-remove" type="button" data-remove="${name}" aria-label="Remove ${name}" title="Remove" data-admin-only>×</button></div>`;
     }).join('')
     : '<p class="sound-empty">No sounds yet. Add a short clip: anything up to 15 seconds.</p>';
 }
@@ -1120,6 +1120,8 @@ function connectEvents() {
   on('snapshot', (snap) => {
     retryDelay = 1000;
     viewerKey = snap.viewer?.id || snap.viewer?.name || null;
+    // Settings, Spotify and removing sounds are for admins (the server checks it too).
+    document.documentElement.toggleAttribute('data-admin', Boolean(snap.viewer?.admin));
     profiles = snap.profiles ?? {};
     renderViewer(snap.viewer);
     renderListen(snap.listen);

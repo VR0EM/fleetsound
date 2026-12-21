@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3 (2026-12-21)
+
+- **Admins.** `ADMIN_ROLE` names a role in your server whose members may change the settings, control Spotify Connect and remove sounds; everyone else still plays, queues and uses the soundboard. The server's owner and the access token always may. Without it, nothing changes.
+- **The Spotify pairing link** is shown to admins only, and no longer written to the log or into refusals: whoever opens it logs their own account in.
+
 ## 1.1.2 (2026-12-21)
 
 - **Intros and favourites follow your Discord account**, not your nickname: changing it keeps them, and someone taking an old nickname gets nothing. Profiles saved by nickname move over by themselves.

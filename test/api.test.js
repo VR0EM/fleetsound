@@ -114,6 +114,28 @@ describe('HTTP API', () => {
     assert.match(own.headers.get('content-security-policy'), /default-src 'none'/);
   });
 
+  it('keeps settings, Spotify and removing sounds for admins, on the server too', async () => {
+    const isAdmin = ctx.app.auth.isAdmin;
+    ctx.app.auth.isAdmin = async () => false;
+    try {
+      for (const [path, body] of [
+        ['/api/settings/policy', { policy: 'strict_lock' }],
+        ['/api/spotify/connect', { action: 'stop' }],
+        ['/api/sounds/remove', { name: 'wow' }],
+      ]) {
+        const res = await ctx.post(path, body);
+        assert.equal(res.status, 403, path);
+      }
+      // Everyone still plays music and sounds.
+      assert.equal((await ctx.post('/api/settings/autoplay', { on: false })).status, 200);
+      const state = await fetch(`${ctx.base}/api/state`).then((r) => r.json());
+      assert.equal(state.viewer.admin, false);
+    } finally {
+      ctx.app.auth.isAdmin = isAdmin;
+    }
+    assert.equal((await ctx.post('/api/settings/policy', { policy: 'queue_priority' })).status, 200);
+  });
+
   it('streams a snapshot over SSE', async () => {
     const controller = new AbortController();
     const res = await fetch(`${ctx.base}/api/events`, { signal: controller.signal });

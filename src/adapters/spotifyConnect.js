@@ -208,7 +208,8 @@ export class GoLibrespotConnect {
     const fresh = pairing ? { url: pairing.url, code: pairing.code } : null;
     if (JSON.stringify(fresh) !== JSON.stringify(this.pairing)) {
       this.pairing = fresh;
-      if (fresh) this.eventBus.log('spotify', `Pair Spotify: open ${fresh.url} (code ${fresh.code}).`, 'warn');
+      // Not the link itself: the log is for everyone, and whoever opens it logs their account in.
+      if (fresh) this.eventBus.log('spotify', 'Spotify Connect is not paired yet: an admin can pair it in the System tab.', 'warn');
       this.#emit({ type: 'status' });
     }
   }
@@ -297,7 +298,7 @@ export class GoLibrespotConnect {
 
   #appOnly() {
     if (!this.available) return { ok: false, reason: 'Spotify Connect is not running (see the engine log).' };
-    if (this.pairing) return { ok: false, reason: `Pair Spotify first: open ${this.pairing.url} (code ${this.pairing.code}).` };
+    if (this.pairing) return { ok: false, reason: 'Spotify Connect is not paired yet: an admin can pair it in the System tab.' };
     return { ok: false, reason: `Spotify is controlled from the Spotify app: pick "${this.deviceName}" under "Connect to a device" there.` };
   }
 

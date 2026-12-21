@@ -119,3 +119,27 @@ describe('Discord sign-in', () => {
     assert.deepEqual(await res.json(), { name: null });
   });
 });
+
+describe('Admins (ADMIN_ROLE)', () => {
+  const discordConfig = (adminRole = '') => ({ mode: 'production', discordClientSecret: 's', publicUrl: 'https://music.example.com', adminRole });
+
+  it('lets everyone change settings while no role is set, and the owner\'s token always', async () => {
+    const auth = createAuth(discordConfig());
+    assert.equal(await auth.isAdmin({ id: '1', name: 'Maya' }), true);
+    const strict = createAuth(discordConfig('DJ'));
+    assert.equal(await strict.isAdmin({ name: null }), true, 'the access token is the owner');
+    assert.equal(await strict.isAdmin(null), false);
+  });
+
+  it('asks Discord about the role, and refuses what it can\'t check', async () => {
+    const auth = createAuth(discordConfig('DJ'));
+    assert.equal(await auth.isAdmin({ id: '1', name: 'Maya' }), false, 'before the bot is ready');
+    auth.useDiscord({ clientId: '42', member: async () => null, isAdmin: async (id) => id === '1' });
+    assert.equal(await auth.isAdmin({ id: '1', name: 'Maya' }), true);
+    assert.equal(await auth.isAdmin({ id: '2', name: 'Sam' }), false);
+    assert.equal(await auth.isAdmin({ id: null, name: 'Old Session' }), false, 'a sign-in without an id');
+    auth.useDiscord({ clientId: '42', member: async () => null, isAdmin: async () => { throw new Error('Discord down'); } });
+    assert.equal(await auth.isAdmin({ id: '1', name: 'Maya' }), false);
+  });
+});
+

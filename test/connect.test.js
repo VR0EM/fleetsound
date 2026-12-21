@@ -226,7 +226,9 @@ describe('go-librespot integration helpers', () => {
       assert.match(connect[command](10).reason, /controlled from the Spotify app/, command);
     }
     connect.pairing = { url: 'https://spotify.com/pair?code=AB12', code: 'AB12' };
-    assert.match(connect.play().reason, /AB12/);
+    // Not the link itself: whoever opens it logs their account in, so only admins see it.
+    assert.match(connect.play().reason, /not paired yet/);
+    assert.doesNotMatch(connect.play().reason, /AB12/);
     assert.equal(connect.toggleJam().ok, false);
   });
 });

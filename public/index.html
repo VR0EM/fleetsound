@@ -299,7 +299,7 @@
             <div class="setting-actions">
               <button class="btn-outline" id="spStartBtn" type="button" data-sim-only>Play</button>
               <button class="btn-outline" id="spJamBtn" type="button" data-sim-only>Start Jam</button>
-              <button class="btn-ghost" id="spStopBtn" type="button">Disconnect</button>
+              <button class="btn-ghost" id="spStopBtn" type="button" data-admin-only>Disconnect</button>
             </div>
           </div>
 
@@ -310,7 +310,7 @@
               <div class="setting-title">Handover policy</div>
               <div class="setting-desc" id="policyDesc">Queue pauses Spotify Connect whenever someone runs /play.</div>
             </div>
-            <div class="segmented" id="policySegmented">
+            <div class="segmented" id="policySegmented" data-admin-only>
               <button class="seg-btn active" data-policy="queue_priority" type="button">Queue</button>
               <button class="seg-btn" data-policy="spotify_priority" type="button">Spotify</button>
               <button class="seg-btn" data-policy="strict_lock" type="button">Lock</button>

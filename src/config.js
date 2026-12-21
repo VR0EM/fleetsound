@@ -28,6 +28,7 @@ export function loadConfig(env = process.env) {
     statePath: env.STATE_PATH || '/data/fleetsound.json',
     // The soundboard's sounds (production only).
     soundsDir: env.SOUNDS_DIR || '/data/sounds',
+    adminRole: (env.ADMIN_ROLE || '').trim(), // a Discord role (name or id) for settings; empty: everyone
     lyrics: env.LYRICS !== 'off',
     searchSuggestions: env.SEARCH_SUGGESTIONS !== 'off',
   };

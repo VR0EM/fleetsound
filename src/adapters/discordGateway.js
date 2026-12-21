@@ -216,6 +216,23 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       .catch((err) => eventBus.log('discord', `Could not post the recap: ${err.message}`, 'warn'));
   }
 
+  // --- Admins ----------------------------------------------------------------------------
+  // ADMIN_ROLE (a role's name or id) marks who may change settings; the server's owner always
+  // may. Asked of Discord at most once a minute per person, so a new role counts soon.
+  const admins = new Map(); // user id → { admin, at }
+  async function isAdmin(guild, userId) {
+    if (!config.adminRole) return true;
+    const known = admins.get(userId);
+    if (known && Date.now() - known.at < 60_000) return known.admin;
+    const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
+    const wanted = config.adminRole.toLowerCase();
+    const admin = Boolean(
+      member && (member.id === guild.ownerId || member.roles.cache.some((r) => r.id === config.adminRole || r.name.toLowerCase() === wanted))
+    );
+    admins.set(userId, { admin, at: Date.now() });
+    return admin;
+  }
+
   // --- Discord events ------------------------------------------------------------------
   client.once(Events.ClientReady, async () => {
     try {
@@ -231,6 +248,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
           const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
           return member && { id: member.id, name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
         },
+        isAdmin: (userId) => isAdmin(guild, userId),
       });
       await guild.commands.set(COMMANDS);
       eventBus.log('discord', `Logged in as ${client.user.tag}; ${COMMANDS.length} commands ready in ${guild.name}.`, 'success');

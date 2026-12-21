@@ -131,6 +131,8 @@ Without them you can set `ACCESS_TOKEN` (one shared secret: open `/?token=…` o
 
 To share the remote outside your home network without opening ports, put it behind a tunnel such as Cloudflare Tunnel or Tailscale Funnel, and use that address as `PUBLIC_URL`.
 
+Everyone who gets in can play, skip, queue and use the soundboard. To keep the settings (handover policy), Spotify Connect (including its pairing link) and removing sounds to a few people, set `ADMIN_ROLE` to the name or id of a role in your server. The server's owner and the access token always count as admins.
+
 </details>
 
 <details>
@@ -177,6 +179,7 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 | `PORT` | `3080` | Port of the web remote and API |
 | `DISCORD_CLIENT_SECRET` | | OAuth2 client secret: turns on Discord sign-in |
 | `PUBLIC_URL` | | Where people open the web remote, e.g. `https://music.example.com` |
+| `ADMIN_ROLE` | | A role in your server (name or id) whose members may change settings, Spotify Connect and remove sounds; empty: everyone who gets in |
 | `ACCESS_TOKEN` | | A shared secret for the web remote and API; `/api/health` stays open |
 | `HANDOVER_POLICY` | `queue_priority` | When the queue and Spotify collide: `queue_priority`, `spotify_priority` or `strict_lock` |
 | `AUTO_DISCONNECT_SECONDS` | `300` | Seconds before leaving an empty voice channel (5–3600) |

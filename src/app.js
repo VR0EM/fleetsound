@@ -193,13 +193,16 @@ export async function createApp(config) {
   const broadcast = output?.broadcast ?? null;
   const startedAt = Date.now();
   const sseClients = new Set();
-  // Every event goes to every open Web UI, turned into text once for all of them.
+  // Every event goes to every open Web UI, turned into text once for all of them. A Spotify
+  // pairing link is for admins only: whoever opens it logs their own account in.
+  const forEveryone = (state) => (state.spotify?.pairing ? { ...state, spotify: { ...state.spotify, pairing: null } } : state);
   eventBus.subscribe((event, payload) => {
     if (!sseClients.size) return;
     const message = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
-    for (const { res } of sseClients) {
+    const shared = event === 'state' && payload.spotify?.pairing ? `event: ${event}\ndata: ${JSON.stringify(forEveryone(payload))}\n\n` : message;
+    for (const { res, admin } of sseClients) {
       if (res.writableLength > SSE_MAX_BUFFERED_BYTES) res.destroy();
-      else res.write(message);
+      else res.write(admin ? message : shared);
     }
   });
   // The spectrum is only measured while someone looks at it.
@@ -220,6 +223,14 @@ export async function createApp(config) {
     return userName(user, 'You (Admin)');
   };
 
+  // Settings, Spotify and removing sounds: only for admins (ADMIN_ROLE; everyone when unset).
+  const adminOnly = (handler) => (body, viewer) => {
+    if (!viewer.admin) {
+      throw Object.assign(new UserError(`Only FleetSound admins (the "${config.adminRole}" role) can do that.`), { statusCode: 403 });
+    }
+    return handler(body, viewer);
+  };
+
   // Simulator controls; in production Discord itself provides these.
   const simOnly = (handler) => (body, viewer) => {
     if (config.mode === 'production') throw new UserError('Only available in simulation mode.');
@@ -232,7 +243,7 @@ export async function createApp(config) {
     listen: { available: Boolean(broadcast), listeners: broadcast?.listeners ?? 0 },
     sounds: soundboard.list(),
     profiles: profiles.summary(),
-    engine: engine.getState(),
+    engine: viewer.admin ? engine.getState() : forEveryone(engine.getState()),
     discordMessages: discord.getMessages(),
     logs: eventBus.logs,
   });
@@ -264,20 +275,20 @@ export async function createApp(config) {
       }
     },
 
-    'POST /api/spotify/connect': ({ action }) => {
+    'POST /api/spotify/connect': adminOnly(({ action }) => {
       switch (oneOf(action, 'action', ['start', 'next', 'stop', 'jam'])) {
         case 'start': return engine.startSpotifyConnect();
         case 'next': return engine.nextSpotifyTrack();
         case 'stop': return engine.stopSpotifyConnect();
         case 'jam': return engine.toggleSpotifyJam();
       }
-    },
+    }),
 
     'POST /api/sounds/play': ({ name }, viewer) => soundboard.play(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI')),
 
     'POST /api/sounds/stop': (_body, viewer) => soundboard.stop(actor(viewer, undefined, 'Web UI')),
 
-    'POST /api/sounds/remove': ({ name }, viewer) => soundboard.remove(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI')),
+    'POST /api/sounds/remove': adminOnly(({ name }, viewer) => soundboard.remove(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI'))),
 
     // Intros and favourites belong to a person: a Discord sign-in (or, in the simulation, who you send as).
     'POST /api/profile/intro': ({ sound, user }, viewer) =>
@@ -292,7 +303,7 @@ export async function createApp(config) {
       return engine.enqueueSaved(saved, who.name ?? who);
     },
 
-    'POST /api/settings/policy': ({ policy }) => engine.setHandoverPolicy(policy),
+    'POST /api/settings/policy': adminOnly(({ policy }) => engine.setHandoverPolicy(policy)),
 
     'POST /api/settings/fair': ({ on }, viewer) => engine.setFairQueue(flag(on, 'on'), actor(viewer, undefined, 'Web UI')),
 
@@ -328,7 +339,7 @@ export async function createApp(config) {
 
     // Comment lines keep reverse proxies from closing an idle stream.
     const heartbeat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
-    const client = { res, heartbeat };
+    const client = { res, heartbeat, admin: viewer.admin };
     sseClients.add(client);
 
     const cleanup = () => {
@@ -377,6 +388,7 @@ export async function createApp(config) {
       if (await auth.handle(req, res, url)) return;
       const viewer = auth.viewer(req, url);
       if (!viewer) return auth.refuse(res, pathname);
+      viewer.admin = await auth.isAdmin(viewer);
 
       if (req.method === 'GET' && pathname === '/api/events') return openEventStream(req, res, viewer);
       if (req.method === 'GET' && pathname === '/api/state') return sendJson(res, 200, snapshot(viewer));

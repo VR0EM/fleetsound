@@ -1433,6 +1433,11 @@ input:focus-visible {
 }
 
 /* Simulator controls; Discord itself provides these in production. */
+/* Admin controls: only for admins (ADMIN_ROLE), hidden until the server says so. */
+:root:not([data-admin]) [data-admin-only] {
+  display: none !important;
+}
+
 /* Shown only once the server says this is the simulation (so they never flash in production). */
 :root:not([data-mode="simulation"]) [data-sim-only] {
   display: none !important;

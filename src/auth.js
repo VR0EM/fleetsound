@@ -140,6 +140,19 @@ export function createAuth(config) {
       bot = gateway;
     },
 
+    /**
+     * Whether `viewer` may change settings, Spotify and the soundboard's sounds: the
+     * access token and open access always may (that is the owner), a Discord member when
+     * ADMIN_ROLE is unset or they have that role. A sign-in from before ids were kept can't
+     * be checked: it may once that member signs in again.
+     */
+    async isAdmin(viewer) {
+      if (!viewer) return false;
+      if (viewer.name === null || !config.adminRole) return true;
+      if (!viewer.id || !bot?.isAdmin) return false;
+      return bot.isAdmin(viewer.id).catch(() => false);
+    },
+
     /** Who is asking: { name, avatar } for a Discord member, { name: null } for a token or open access, else null. */
     viewer(req, url) {
       if (discord) {
