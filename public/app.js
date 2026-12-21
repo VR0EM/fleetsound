@@ -338,7 +338,7 @@ function renderEngine(engine) {
   }
 
   renderMine(); // the heart follows the song
-  if (!draggingSoundVolume) showSoundVolume(engine.soundVolume ?? 100);
+  showSoundVolume(engine.soundVolume ?? 100); // not while someone moves it
   stateAt = performance.now();
   el('lyricsBtn').hidden = !engine.currentTrack && !lyricsOn;
   if (lyricsOn) loadLyrics();
@@ -1074,19 +1074,44 @@ el('soundFile').addEventListener('change', (e) => {
 el('soundStop').addEventListener('click', () => apiPost('/api/sounds/stop'));
 
 // The soundboard's own volume (0–200%), shared by everyone like the music's.
-let draggingSoundVolume = false;
-function showSoundVolume(value) {
-  const slider = el('soundVolume');
-  slider.value = value;
-  slider.style.setProperty('--vol', `${value / 2}%`);
+// While someone moves it (and until the server has the new value) the server's state
+// doesn't move it back. Only the server's state writes its value: writing it while it is
+// being moved can keep some browsers from firing "change" at all.
+let soundVolumeBusy = false;
+function paintSoundVolume(value) {
+  el('soundVolume').style.setProperty('--vol', `${value / 2}%`);
   el('soundVolumeValue').textContent = `${value}%`;
 }
-el('soundVolume').addEventListener('pointerdown', () => (draggingSoundVolume = true));
-for (const type of ['pointerup', 'pointercancel']) el('soundVolume').addEventListener(type, () => (draggingSoundVolume = false));
-el('soundVolume').addEventListener('input', (e) => showSoundVolume(Number(e.target.value)));
-el('soundVolume').addEventListener('change', (e) => {
-  draggingSoundVolume = false;
-  apiPost('/api/sounds/volume', { value: Number(e.target.value) });
+function showSoundVolume(value) {
+  if (soundVolumeBusy) return;
+  el('soundVolume').value = value;
+  paintSoundVolume(value);
+}
+let soundVolumeSent = null; // the value on its way to the server
+async function saveSoundVolume() {
+  const value = Number(el('soundVolume').value);
+  if (value === soundVolumeSent) return; // "change" and the release both ask: once is enough
+  soundVolumeSent = value;
+  soundVolumeBusy = true;
+  const res = await apiPost('/api/sounds/volume', { value });
+  soundVolumeBusy = false;
+  soundVolumeSent = null;
+  if (!res.ok) soundStatus(res.error || res.reason || 'Could not change the soundboard volume.');
+  showSoundVolume(res.ok ? res.soundVolume : latestState?.soundVolume ?? 100);
+}
+el('soundVolume').addEventListener('pointerdown', () => (soundVolumeBusy = true));
+el('soundVolume').addEventListener('input', (e) => {
+  soundVolumeBusy = true;
+  paintSoundVolume(Number(e.target.value));
+});
+// "change" is the browser's own signal; a release anywhere (also off the slider) saves too.
+el('soundVolume').addEventListener('change', saveSoundVolume);
+window.addEventListener('pointerup', () => {
+  if (!soundVolumeBusy) return;
+  setTimeout(() => {
+    if (Number(el('soundVolume').value) !== (latestState?.soundVolume ?? 100)) saveSoundVolume();
+    else if (soundVolumeSent === null) soundVolumeBusy = false;
+  }, 50); // after the browser's own "change", if it sends one
 });
 el('soundGrid').addEventListener('click', async (e) => {
   const play = e.target.closest('[data-sound]');

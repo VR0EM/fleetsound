@@ -366,7 +366,8 @@ export async function createApp(config) {
     // nothing changed.
     const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
     const headers = { ...SECURITY_HEADERS, 'Cache-Control': 'private, no-cache', ETag: etag };
-    if (req.headers['if-none-match'] === etag) {
+    const asked = String(req.headers['if-none-match'] ?? '').split(',').map((t) => t.trim().replace(/^W\//, ''));
+    if (asked.includes(etag)) {
       res.writeHead(304, headers);
       return res.end();
     }

@@ -34,7 +34,7 @@ test('plays the music at its volume and tells when it ended', async () => {
 });
 
 test('mixes sounds over the music at their own level, softly limited', async () => {
-  const mixer = new Mixer({ soundGain: 1, duck: 1 });
+  const mixer = new Mixer({ soundGain: 1 });
   mixer.setVolume(50);
   mixer.setMusic(source(1000, 10));
   mixer.addSound(source(2000, 1));
@@ -48,7 +48,7 @@ test('mixes sounds over the music at their own level, softly limited', async () 
 });
 
 test('a paused song is not read, but sounds still play', async () => {
-  const mixer = new Mixer({ soundGain: 1, duck: 1 });
+  const mixer = new Mixer({ soundGain: 1 });
   mixer.setMusic(source(1000, 20));
   assert.equal(await frame(mixer), 1000);
   mixer.pauseMusic();
@@ -80,18 +80,33 @@ test('counts how much of the music was played, from zero for each new song', asy
   assert.equal(mixer.musicSeconds, 0);
 });
 
-test('the music ducks under a sound and comes back gently', async () => {
-  const mixer = new Mixer({ soundGain: 1, duck: 0.5 });
+test('the music keeps its own volume while a sound plays', async () => {
+  const mixer = new Mixer({ soundGain: 1 });
   mixer.setMusic(source(1000, 40));
-  assert.equal(await frame(mixer), 1000);
-  mixer.addSound(source(0, 3)); // a silent sound: only the ducking shows
-  const under = [];
-  for (let i = 0; i < 6; i += 1) under.push(await frame(mixer)); // after what was mixed ahead
-  assert.ok(under.some((v) => v === 500), `down to half while the sound plays: ${under}`);
+  mixer.addSound(source(0, 10)); // a silent sound: only the music shows
+  const frames = [];
+  for (let i = 0; i < 8; i += 1) frames.push(await frame(mixer));
+  assert.ok(frames.every((v) => v === 1000), `never turned down: ${frames}`);
+});
+
+test('a sound that closes without ending is let go', async () => {
+  const mixer = new Mixer({ soundGain: 1 });
+  mixer.setMusic(source(1000, 60));
+  const sound = source(0, 50, { open: true });
+  mixer.addSound(sound);
+  for (let i = 0; i < 5; i += 1) await frame(mixer);
+  sound.destroy(); // a decoder that died: "close", never "end"
   const after = [];
-  for (let i = 0; i < 20; i += 1) after.push(await frame(mixer));
-  assert.ok(after.every((v, i) => i === 0 || v >= after[i - 1]), 'only rising after the sound');
-  assert.equal(after.at(-1), 1000, 'back to full');
+  for (let i = 0; i < 25; i += 1) after.push(await frame(mixer));
+  assert.equal(mixer.soundsPlaying, 0);
+  assert.equal(after.at(-1), 1000, 'only the music is left');
+});
+
+test('music on its own is never bent by the limiter', async () => {
+  const mixer = new Mixer();
+  mixer.setVolume(99); // not the unchanged path, but nothing to limit
+  mixer.setMusic(source(32000, 2));
+  assert.equal(await frame(mixer), Math.round(32000 * 0.99 ** 1.660964));
 });
 
 test('the soundboard has its own volume, up to twice as loud', async () => {

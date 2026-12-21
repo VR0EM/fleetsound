@@ -9,14 +9,15 @@ import { Readable } from 'node:stream';
  * reading it, so ffmpeg stalls behind it until it is resumed. The music volume is applied
  * here, so sounds keep their own level (the soundboard volume).
  *
- * Sounds are evened out to -16 LUFS, while most music is mastered far louder: so while a
- * sound plays the music ducks by about 6 dB, and comes back over 0.3 s after. A soft
- * limiter keeps loud sounds over loud music from clipping harshly.
+ * Sounds are evened out to -16 LUFS, while music from YouTube is often mastered around
+ * -8 LUFS (measured): so at a soundboard volume of 100% sounds get +6 dB, about as loud
+ * as the music, and the soundboard volume goes up to twice that. The music itself is
+ * never turned down for them. A soft limiter keeps loud sounds over loud music from
+ * clipping harshly; music on its own never goes through it.
  */
 
 export const FRAME_BYTES = 48000 * 2 * 2 * 0.02; // 20 ms
 const MAX_SOUNDS = 3;
-const DUCK_RELEASE_FRAMES = 15; // 0.3 s back to full music once the sounds end
 const KNEE = 26000; // where the soft limiter starts bending (of 32767)
 
 /** The same curve as @discordjs/voice's setVolumeLogarithmic. */
@@ -27,18 +28,16 @@ export class Mixer extends Readable {
   #sounds = []; // { stream, onEnd }
   #gain = 1;
   #soundGain;
-  #duck = 1; // the music's gain under sounds right now, between `duck` and 1
   #wanting = false;
   #lastMusicAt = 0;
   #musicFrames = 0; // frames of the current music played so far: its true position
   #kick = () => this.#pump();
 
-  /** soundGain: sounds at a soundboard volume of 100%; duck: the music's gain under them. */
-  constructor({ soundGain = 0.9, duck = 0.5 } = {}) {
+  /** soundGain: sounds at a soundboard volume of 100%. */
+  constructor({ soundGain = 2 } = {}) {
     super({ highWaterMark: FRAME_BYTES * 2 });
     this.baseSoundGain = soundGain;
     this.#soundGain = soundGain;
-    this.duckTo = duck;
   }
 
   setVolume(volume) {
@@ -99,12 +98,15 @@ export class Mixer extends Readable {
     this.#sounds.push(sound);
     if (this.#sounds.length > MAX_SOUNDS) this.#dropSound(this.#sounds[0]);
     stream.on('readable', this.#kick);
-    stream.once('end', () => {
+    // Ended or closed (a failed decoder may only close): gone either way.
+    const finish = () => {
       if (!this.#sounds.includes(sound)) return;
       this.#dropSound(sound);
       sound.onEnd?.();
       this.#pump();
-    });
+    };
+    stream.once('end', finish);
+    stream.once('close', finish);
     this.#pump();
   }
 
@@ -159,20 +161,14 @@ export class Mixer extends Readable {
       this.#musicFrames += 1;
     }
 
-    // Down at once when a sound starts, back up gently after: the gain glides across the
-    // frame, so the change makes no click.
-    const from = this.#duck;
-    const to = this.#sounds.length ? this.duckTo : Math.min(1, from + (1 - this.duckTo) / DUCK_RELEASE_FRAMES);
-    this.#duck = to;
-    if (music && !sounds.length && this.#gain === 1 && from === 1 && to === 1) return music; // nothing to mix
+    if (music && !sounds.length && this.#gain === 1) return music; // nothing to mix
 
     const out = Buffer.allocUnsafe(FRAME_BYTES); // every byte is written below
-    const samples = FRAME_BYTES / 2;
     for (let i = 0; i < FRAME_BYTES; i += 2) {
-      const duck = from + ((to - from) * (i / 2)) / samples;
-      let sample = music ? music.readInt16LE(i) * this.#gain * duck : 0;
+      let sample = music ? music.readInt16LE(i) * this.#gain : 0;
       for (const sound of sounds) sample += sound.readInt16LE(i) * this.#soundGain;
-      out.writeInt16LE(limit(sample), i);
+      // Music on its own (at most full scale) is never bent: only sounds over it can clip.
+      out.writeInt16LE(sounds.length ? limit(sample) : Math.round(sample), i);
     }
     return out;
   }

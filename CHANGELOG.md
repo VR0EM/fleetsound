@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.7 (2026-12-21)
+
+- **The soundboard volume slider works in every browser.** It no longer rewrote its own value while being moved (which kept some browsers from reporting the change), the server's updates no longer move it back mid-drag, and a release anywhere saves it.
+- **Sounds are louder, and the music stays as it is.** At a soundboard volume of 100% sounds are now about as loud as the music (measured: from about 9 dB quieter to within 2 dB), and 200% puts them clearly above it. The music is no longer ducked under sounds.
+- **Fixes:** a sound whose decoder closed without finishing no longer lingers in the mix, and music on its own is never touched by the limiter.
+
 ## 1.1.6 (2026-12-21)
 
 - **No stale web remote after an update.** Its files are sent as private and revalidated (with an ETag, so an unchanged file is a quick 304), so a CDN such as Cloudflare no longer serves an old `app.js` next to a new page; API answers are never stored along the way.

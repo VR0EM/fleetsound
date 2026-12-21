@@ -42,7 +42,7 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **The best sound Discord allows.** Opus at exactly your voice channel's bitrate.
 - **A web remote with a live spectrum.** The bars move with the music as it is played, measured on the server.
 - **Listen along from anywhere.** Not in voice, at work, on your phone? Tap the headphones in the web remote and hear the same music in the browser, with the song on your lock screen. Behind the same Discord sign-in.
-- **A soundboard for your friends.** Drop an audio clip on the web remote and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel; the music ducks while a sound plays, and the soundboard has its own volume.
+- **A soundboard for your friends.** Drop an audio clip on the web remote and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel, and the soundboard has its own volume.
 - **Your own entrance.** Pick a sound as your intro, and it plays when you join the voice channel.
 - **The party doesn't stop.** Autoplay keeps going with related songs when the queue runs out; *take turns* plays everyone's first song before anyone's second, so one playlist can't take over the night.
 - **Lyrics that follow along.** The line being sung lights up in the web remote; tap a line to jump there.
