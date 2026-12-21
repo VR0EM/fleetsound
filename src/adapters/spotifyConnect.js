@@ -71,7 +71,7 @@ export class GoLibrespotConnect {
   #socket = null;
   #sink = null;
   #ws = null;
-  #timers = [];
+  #timers = new Set(); // pending retries and the poll, cleared on shutdown
   #stopping = false;
 
   constructor({ eventBus, deviceName, dataDir, binary = 'go-librespot', port = 3678 }) {
@@ -120,7 +120,7 @@ export class GoLibrespotConnect {
     });
 
     this.#spawn();
-    this.#timers.push(setInterval(() => this.#poll(), 5000));
+    this.#timers.add(setInterval(() => this.#poll(), 5000));
     this.#poll();
   }
 
@@ -145,9 +145,9 @@ export class GoLibrespotConnect {
       if (this.#stopping || !this.available) return;
       this.eventBus.log('go-librespot', `go-librespot exited (${code}); restarting in 5 s.`, 'warn');
       this.#setDisconnected();
-      this.#timers.push(setTimeout(() => this.#spawn(), 5000));
+      this.#later(() => this.#spawn(), 5000);
     });
-    this.#timers.push(setTimeout(() => this.#openEvents(), 1000));
+    this.#later(() => this.#openEvents(), 1000);
   }
 
   #openEvents() {
@@ -167,14 +167,24 @@ export class GoLibrespotConnect {
       }
     });
     ws.addEventListener('close', () => {
-      if (this.#ws === ws) this.#timers.push(setTimeout(() => this.#openEvents(), 2000));
+      if (this.#ws === ws) this.#later(() => this.#openEvents(), 2000);
     });
     ws.addEventListener('error', () => {}); // "close" follows and retries
+  }
+
+  /** A retry that forgets itself once it ran, so hours of retrying keep nothing around. */
+  #later(fn, ms) {
+    const timer = setTimeout(() => {
+      this.#timers.delete(timer);
+      fn();
+    }, ms);
+    this.#timers.add(timer);
   }
 
   shutdown() {
     this.#stopping = true;
     this.#timers.forEach(clearTimeout);
+    this.#timers.clear();
     this.#ws?.close();
     this.#ws = null;
     this.#socket?.destroy();

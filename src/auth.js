@@ -57,7 +57,14 @@ export function openSession(value, key, now = Date.now()) {
 
 /** A small self-contained page for the sign-in steps (the UI's own files need a login). */
 function page(res, status, message, { retry = true } = {}) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    // The same defence in depth as the app: nothing loads from elsewhere, nothing frames it.
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  });
   res.end(`<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FleetSound</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,sans-serif;background:#14171c;color:#f0f2f5}main{text-align:center;padding:24px}h1{font-size:18px;font-weight:600;margin:0 0 8px}p{margin:0 0 20px;color:#8c95a3}a{color:inherit}</style>
 <main><h1>FleetSound</h1><p>${message}</p>${retry ? '<a href="/auth/login">Sign in with Discord</a>' : ''}</main></html>`);
@@ -137,7 +144,7 @@ export function createAuth(config) {
     viewer(req, url) {
       if (discord) {
         const session = openSession(readCookie(req, SESSION_COOKIE), key);
-        if (session) return { name: session.name, avatar: session.avatar };
+        if (session) return { id: session.id ?? null, name: session.name, avatar: session.avatar };
       }
       if (tokenGiven(req, url)) return { name: null };
       return discord || config.accessToken ? null : { name: null };
@@ -170,6 +177,12 @@ export function createAuth(config) {
         return true;
       }
       if (req.method === 'GET' && pathname === '/auth/logout') {
+        // Only from FleetSound itself: another site can't sign people out with a hidden image.
+        if (req.headers['sec-fetch-site'] === 'cross-site') {
+          res.writeHead(303, { Location: '/' });
+          res.end();
+          return true;
+        }
         res.setHeader('Set-Cookie', [cookie(req, SESSION_COOKIE, '', 0), cookie(req, TOKEN_COOKIE, '', 0)]);
         page(res, 200, 'You are signed out.', { retry: discord });
         return true;

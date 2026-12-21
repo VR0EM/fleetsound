@@ -48,4 +48,16 @@ describe('Download (in-memory audio for seeking)', () => {
     download.kill();
     assert.equal(source.killed, true);
   });
+
+  it('ends a waiting reader when killed, even if the source never closes, and lets the audio go', async () => {
+    const stdout = new PassThrough();
+    const download = new Download({ stdout, kill() {} }); // a source that ignores the kill
+    stdout.write('abc');
+    const reader = download.reader();
+    const reading = readAll(reader);
+    await new Promise((resolve) => setImmediate(resolve));
+    download.kill();
+    assert.equal(await reading, 'abc');
+    assert.equal(await readAll(download.reader()), '', 'nothing is kept after a kill');
+  });
 });

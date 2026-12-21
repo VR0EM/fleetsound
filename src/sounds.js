@@ -33,6 +33,7 @@ export function soundName(value) {
 /** Sounds as files in a folder. */
 export class SoundLibrary {
   #names = [];
+  #queue = Promise.resolve(); // uploads, one after the other
 
   constructor({ dir, ffmpegPath = 'ffmpeg', eventBus }) {
     this.dir = dir;
@@ -60,16 +61,23 @@ export class SoundLibrary {
     if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
       throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
     }
-    const tag = crypto.randomUUID(); // two uploads at once never share a file
+    // One upload at a time: loudness normalising is heavy, and the music must not stutter.
+    const turn = this.#queue.then(() => this.#store(name, data));
+    this.#queue = turn.catch(() => {});
+    return turn;
+  }
+
+  async #store(name, data) {
+    const tag = crypto.randomUUID(); // never the files of another upload
     const upload = path.join(this.dir, `.upload-${tag}`);
     const out = path.join(this.dir, `.${tag}.ogg`);
-    fs.writeFileSync(upload, data);
     try {
+      await fs.promises.writeFile(upload, data); // not blocking the audio while 5 MB is written
       await this.#transcode(upload, out);
-      fs.renameSync(out, path.join(this.dir, `${name}.ogg`));
+      await fs.promises.rename(out, path.join(this.dir, `${name}.ogg`));
     } finally {
-      fs.rmSync(upload, { force: true });
-      fs.rmSync(out, { force: true });
+      await fs.promises.rm(upload, { force: true });
+      await fs.promises.rm(out, { force: true });
     }
     if (!this.#names.includes(name)) this.#names = [...this.#names, name].sort();
     return name;
@@ -161,25 +169,28 @@ export class Soundboard {
     return { ok: true, name };
   }
 
-  /** Picks (or with null, clears) the sound that plays when `by` joins the voice channel. */
-  setIntro(rawName, by) {
+  /** Picks (or with null, clears) the sound that plays when `who` ({ id, name }) joins voice. */
+  setIntro(rawName, who) {
     const name = rawName ? soundName(rawName) : null;
     if (name && !this.library.path(name)) throw new UserError(`There is no sound called "${name}".`);
-    this.profiles.setIntro(by, name);
+    this.profiles.setIntro(who, name);
+    const by = who?.name ?? who;
     this.eventBus.log('sounds', name ? `${by} picked "${name}" as their intro.` : `${by} has no intro any more.`, 'info');
     return { ok: true, intro: name };
   }
 
-  /** Someone joined the voice channel: their intro plays, at most once a minute. */
-  playIntro(person) {
-    const name = this.profiles?.intro(person);
+  /** Someone ({ id, name }) joined the voice channel: their intro plays, at most once a minute. */
+  playIntro(who) {
+    const name = this.profiles?.intro(who);
     const file = name && this.library.path(name);
     if (!file || !this.engine.voiceChannel.connected) return;
-    if (this.now() - (this.#lastIntro.get(person) ?? 0) < INTRO_COOLDOWN_MS) return;
-    this.#lastIntro.set(person, this.now());
+    const key = who?.id ?? who?.name ?? who;
+    if (this.now() - (this.#lastIntro.get(key) ?? 0) < INTRO_COOLDOWN_MS) return;
+    this.#lastIntro.set(key, this.now());
     this.output?.playSound(file);
-    this.eventBus.log('sounds', `${person} joined: "${name}".`, 'info');
-    this.eventBus.emit('sound', { name, by: person });
+    const by = who?.name ?? who;
+    this.eventBus.log('sounds', `${by} joined: "${name}".`, 'info');
+    this.eventBus.emit('sound', { name, by });
   }
 
   stop(by) {

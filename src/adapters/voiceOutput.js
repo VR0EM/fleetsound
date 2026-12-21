@@ -43,6 +43,7 @@ const BUFFER_BYTES = 10 * BYTES_PER_SECOND;
 const START_BYTES = BYTES_PER_SECOND / 2; // half a second ahead: rides out a slow start
 // Mixed audio still on its way to Discord: the encoder's small buffers (withSmallBuffers).
 const HEARD_AFTER_S = 0.14;
+const PRELOAD_MAX_SECONDS = 30 * 60;
 // Long enough for yt-dlp's three tries when YouTube refuses (about 3.5 s each).
 const START_TIMEOUT_MS = 30_000;
 
@@ -261,6 +262,9 @@ export class VoiceOutput {
   /** Keep the next track downloading, so it plays at once when its turn comes or on a skip. */
   preload(track) {
     if (!track) return this.#discardPreload(); // the queue emptied
+    // Two long mixes in memory at once (up to 200 MB each) would crowd the 512 MB container:
+    // a song over half an hour is fetched when its turn comes.
+    if (track.duration > PRELOAD_MAX_SECONDS) return this.#discardPreload();
     if (!this.#connection || this.#current?.id === track.id) return;
     const next = this.#preloaded;
     if (next?.id === track.id && !next.download.failed) return;

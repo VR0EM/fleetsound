@@ -32,7 +32,7 @@ describe('sessions', () => {
 describe('Discord sign-in', () => {
   let server, base, auth;
   const realFetch = globalThis.fetch;
-  const members = { 111: { name: 'Maya', avatar: 'https://cdn.discordapp.com/a.png' } };
+  const members = { 111: { id: '111', name: 'Maya', avatar: 'https://cdn.discordapp.com/a.png' } };
   let discordUser = '111';
 
   before(async () => {

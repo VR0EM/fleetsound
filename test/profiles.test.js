@@ -18,7 +18,7 @@ function setup() {
   const played = [];
   const output = { playSound: (file) => played.push(file), stopSounds() {} };
   const soundboard = new Soundboard({ library: new SimSoundLibrary(), output, engine, eventBus, profiles, now: () => clock });
-  eventBus.subscribe((event, payload) => event === 'arrived' && soundboard.playIntro(payload.name));
+  eventBus.subscribe((event, payload) => event === 'arrived' && soundboard.playIntro(payload));
   const discord = new DiscordAdapter({ engine, eventBus, soundboard, profiles });
   return { engine, profiles, soundboard, discord, played, tick: (ms) => { clock += ms; } };
 }
@@ -82,4 +82,27 @@ test('profiles survive a restart and skip anything malformed', () => {
   assert.deepEqual(again.summary(), profiles.summary());
   again.restore({ Bob: { intro: 5, favorites: [null, { title: 1 }] } });
   assert.deepEqual(again.summary().Bob, { intro: null, liked: [] });
+});
+
+test('profiles follow the Discord id: a new nickname keeps them, an old one gets nothing', () => {
+  const profiles = new Profiles({ eventBus: new EventBus() });
+  const maya = { id: '111', name: 'Maya' };
+  profiles.setIntro(maya, 'wow');
+  assert.equal(profiles.intro({ id: '111', name: 'Maya the Great' }), 'wow');
+  assert.equal(profiles.intro({ id: '222', name: 'Maya' }), null);
+
+  // Saved by name before ids: moves to the id the first time that member is seen.
+  profiles.restore({ Sam: { intro: 'airhorn', favorites: [] } });
+  assert.equal(profiles.intro({ id: '333', name: 'Sam' }), 'airhorn');
+  assert.deepEqual(Object.keys(profiles.persistent()).sort(), ['111', '333']);
+});
+
+test('a newcomer is recognised by id, not by a nickname change', () => {
+  const { engine, soundboard, played } = setup();
+  soundboard.setIntro('wow', { id: '9', name: 'Robin' });
+  engine.setVoiceListeners(['Alex'], ['1']);
+  engine.setVoiceListeners(['Alex', 'Robin'], ['1', '9']);
+  assert.deepEqual(played, ['sim:wow']);
+  engine.setVoiceListeners(['Alexandra', 'Robin'], ['1', '9']); // Alex renamed: not a newcomer
+  assert.equal(played.length, 1);
 });

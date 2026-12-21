@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2 (2026-12-21)
+
+- **Intros and favourites follow your Discord account**, not your nickname: changing it keeps them, and someone taking an old nickname gets nothing. Profiles saved by nickname move over by themselves.
+- **Sturdier.** The listen-along stream restarts by itself if its encoder dies; a stopped download lets waiting readers go; sound uploads are processed one at a time without blocking the music; a song over half an hour is no longer preloaded, so two long mixes can't crowd the container's memory.
+- **Fixes.** The web remote works in browsers that block storage; the volume slider no longer stops following others after a click without a change; the sign-in pages send the same security headers as the app, and signing out works only from FleetSound itself; favourites are shuffled evenly.
+- **Releases** stop before building images when CHANGELOG.md has no section for the version.
+
 ## 1.1.1 (2026-12-21)
 
 - **Suggestions as you type.** `/play` in Discord and the search field in the web remote suggest your favourites and recently played songs first, then YouTube's own searches; pick one with the arrow keys or a tap. `SEARCH_SUGGESTIONS=off` keeps the typed text from YouTube's suggestion service.

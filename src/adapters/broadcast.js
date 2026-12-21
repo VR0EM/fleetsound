@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 
 const BYTES_PER_SECOND = 48000 * 2 * 2;
 const TICK_MS = 100;
+const RESTART_MS = 1000; // a crashed encoder comes back after this, if anyone still listens
 const SILENCE = Buffer.alloc((BYTES_PER_SECOND * TICK_MS) / 1000);
 const PREROLL = Buffer.alloc(BYTES_PER_SECOND * 1.5);
 const MP3_BITRATE = 192_000;
@@ -91,6 +92,14 @@ export class Broadcast {
     encoder.stdin.on('error', () => {}); // EPIPE once it is stopped
     encoder.stderr?.on('data', (chunk) => this.eventBus?.log('ffmpeg', `Listen stream: ${String(chunk).trim().slice(0, 300)}`, 'warn'));
     encoder.on('error', (err) => this.eventBus?.log('ffmpeg', `Listen stream failed to start: ${err.message}`, 'error'));
+    // An encoder that dies while people listen is replaced, so their streams carry on.
+    encoder.on('close', () => {
+      if (this.#encoder !== encoder) return; // stopped on purpose
+      this.#stop();
+      if (!this.#listeners.size) return;
+      this.eventBus?.log('ffmpeg', 'The listen stream stopped; starting it again.', 'warn');
+      setTimeout(() => this.#listeners.size && this.#start(), RESTART_MS).unref?.();
+    });
     encoder.stdout.on('data', (mp3) => {
       this.#backlog.push(mp3);
       let size = this.#backlog.reduce((sum, c) => sum + c.length, 0);
@@ -111,8 +120,9 @@ export class Broadcast {
   #stop() {
     clearInterval(this.#timer);
     this.#timer = null;
-    this.#encoder?.kill('SIGKILL');
-    this.#encoder = null;
+    const encoder = this.#encoder;
+    this.#encoder = null; // first, so its "close" reads as stopped on purpose
+    encoder?.kill('SIGKILL');
     this.#backlog = [];
   }
 }

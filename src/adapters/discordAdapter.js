@@ -1,5 +1,5 @@
 import { UserError } from '../core/errors.js';
-import { LOOP_MODES } from '../core/audioEngine.js';
+import { LOOP_MODES, shuffled } from '../core/audioEngine.js';
 
 export const COMMAND_HELP = [
   ['/play <search, link>', 'Queue a song or playlist (YouTube or Spotify)'],
@@ -106,7 +106,8 @@ export class DiscordAdapter {
     return msg;
   }
 
-  async handleCommand(user, rawCommand) {
+  /** `user` is who is shown; `id` their Discord id, which intros and favourites belong to. */
+  async handleCommand(user, rawCommand, id = null) {
     const input = String(rawCommand || '').trim();
     if (!input) return { ok: false, reply: 'Empty command.' };
 
@@ -117,7 +118,7 @@ export class DiscordAdapter {
 
     let result;
     try {
-      result = await this.#run(cmd, arg, user);
+      result = await this.#run(cmd, arg, user, id ? { id, name: user } : user);
     } catch (err) {
       if (!(err instanceof UserError)) throw err;
       result = { ok: false, reply: err.message };
@@ -172,7 +173,7 @@ export class DiscordAdapter {
     };
   }
 
-  async #run(cmd, arg, user) {
+  async #run(cmd, arg, user, who) {
     const engine = this.engine;
     const refused = (res) => ({ ok: false, reply: res.reason ?? 'That did not work.' });
 
@@ -336,25 +337,25 @@ export class DiscordAdapter {
       case '/intro': {
         if (!this.soundboard || !this.profiles) return { ok: false, reply: 'There is no soundboard here.' };
         if (!arg) {
-          const intro = this.profiles.intro(user);
+          const intro = this.profiles.intro(who);
           return { reply: intro ? `Your intro is "${intro}". /intro off removes it.` : 'You have no intro yet: /intro <sound> picks one.' };
         }
-        const res = this.soundboard.setIntro(arg.toLowerCase() === 'off' ? null : arg, user);
+        const res = this.soundboard.setIntro(arg.toLowerCase() === 'off' ? null : arg, who);
         return { reply: res.intro ? `"${res.intro}" plays when you join voice.` : 'Your intro is off.' };
       }
 
       case '/like': {
         if (!this.profiles) return { ok: false, reply: 'Favourites are not available here.' };
-        const res = this.profiles.toggleFavorite(user, engine.currentTrack);
+        const res = this.profiles.toggleFavorite(who, engine.currentTrack);
         return { reply: res.liked ? `Saved "${res.title}" to your favourites. /favorites plays them.` : `Removed "${res.title}" from your favourites.` };
       }
 
       case '/favorites':
       case '/favourites': {
-        const saved = this.profiles?.favorites(user) ?? [];
+        const saved = this.profiles?.favorites(who) ?? [];
         if (!saved.length) return { ok: false, reply: 'No favourites yet: /like saves the song that plays.' };
         // Shuffled, and at most 50 at a time.
-        const picked = saved.sort(() => Math.random() - 0.5).slice(0, 50);
+        const picked = shuffled(saved).slice(0, 50);
         const res = engine.enqueueSaved(picked, user);
         return {
           reply: `Queued ${res.added.length} of ${user}'s favourites.`,

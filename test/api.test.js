@@ -98,6 +98,22 @@ describe('HTTP API', () => {
     assert.ok(!state.sounds.includes('bruh'));
   });
 
+  it('answers HEAD for files with headers only', async () => {
+    const res = await fetch(`${ctx.base}/app.js`, { method: 'HEAD' });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /javascript/);
+    assert.equal((await res.arrayBuffer()).byteLength, 0);
+  });
+
+  it('signs out only when asked from FleetSound itself', async () => {
+    const crossSite = await fetch(`${ctx.base}/auth/logout`, { headers: { 'Sec-Fetch-Site': 'cross-site' }, redirect: 'manual' });
+    assert.equal(crossSite.status, 303);
+    assert.equal(crossSite.headers.get('set-cookie'), null);
+    const own = await fetch(`${ctx.base}/auth/logout`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+    assert.match(own.headers.get('set-cookie'), /Max-Age=0/);
+    assert.match(own.headers.get('content-security-policy'), /default-src 'none'/);
+  });
+
   it('streams a snapshot over SSE', async () => {
     const controller = new AbortController();
     const res = await fetch(`${ctx.base}/api/events`, { signal: controller.signal });

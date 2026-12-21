@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { EventBus } from './core/eventBus.js';
 import { UserError } from './core/errors.js';
-import { AudioEngine } from './core/audioEngine.js';
+import { AudioEngine, shuffled } from './core/audioEngine.js';
 import { YtDlpAdapter } from './adapters/ytDlpAdapter.js';
 import { SpotifyAdapter } from './adapters/spotifyAdapter.js';
 import { DiscordAdapter } from './adapters/discordAdapter.js';
@@ -171,7 +171,7 @@ export async function createApp(config) {
   const lyrics = config.mode === 'production' ? new Lyrics({ enabled: config.lyrics, eventBus }) : new SimLyrics();
   const soundboard = new Soundboard({ library, output, engine, eventBus, profiles });
   eventBus.subscribe((event, payload) => {
-    if (event === 'arrived') soundboard.playIntro(payload.name);
+    if (event === 'arrived') soundboard.playIntro(payload);
   });
   // The simulation stays offline: only songs it knows.
   const suggestions = new Suggestions({ engine, diary, profiles, online: config.mode === 'production' && config.searchSuggestions });
@@ -212,8 +212,10 @@ export async function createApp(config) {
     await engine.enqueue('https://open.spotify.com/track/golden', 'Sam', 'discord');
   }
 
+  // Who an intro or favourite belongs to: { id, name } for a Discord member (an older sign-in
+  // has no id yet: its name), or in the simulation whoever you send as.
   const person = (viewer, user) => {
-    if (viewer.name) return viewer.name;
+    if (viewer.name) return viewer.id ? { id: viewer.id, name: viewer.name } : viewer.name;
     if (config.mode === 'production') throw new UserError('Sign in with Discord to keep an intro and favourites.');
     return userName(user, 'You (Admin)');
   };
@@ -285,9 +287,9 @@ export async function createApp(config) {
 
     'POST /api/profile/favorites': ({ user }, viewer) => {
       const who = person(viewer, user);
-      const saved = profiles.favorites(who).sort(() => Math.random() - 0.5).slice(0, 50);
+      const saved = shuffled(profiles.favorites(who)).slice(0, 50);
       if (!saved.length) throw new UserError('No favourites yet: the heart saves the song that plays.');
-      return engine.enqueueSaved(saved, who);
+      return engine.enqueueSaved(saved, who.name ?? who);
     },
 
     'POST /api/settings/policy': ({ policy }) => engine.setHandoverPolicy(policy),
@@ -337,7 +339,7 @@ export async function createApp(config) {
     res.on('error', cleanup);
   }
 
-  async function serveStatic(res, pathname) {
+  async function serveStatic(res, pathname, method) {
     const filePath = path.join(PUBLIC_DIR, path.normalize(pathname === '/' ? '/index.html' : pathname));
     const stat = filePath.startsWith(PUBLIC_DIR + path.sep) && (await fs.stat(filePath).catch(() => null));
     if (!stat?.isFile()) {
@@ -345,7 +347,7 @@ export async function createApp(config) {
       return res.end('Not found');
     }
     res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES[path.extname(filePath)] || 'application/octet-stream' });
-    res.end(await fs.readFile(filePath));
+    res.end(method === 'HEAD' ? undefined : await fs.readFile(filePath)); // HEAD: headers only
   }
 
   const server = http.createServer(async (req, res) => {
@@ -386,14 +388,14 @@ export async function createApp(config) {
       if (req.method === 'GET' && pathname === '/api/suggest') {
         const query = url.searchParams.get('q') ?? '';
         if (query.length > 100) throw new UserError('"q" is longer than 100 characters.');
-        const who = viewer.name ?? (config.mode === 'production' ? null : userName(url.searchParams.get('user') ?? undefined, 'You (Admin)'));
+        const who = viewer.name ? person(viewer) : config.mode === 'production' ? null : userName(url.searchParams.get('user') ?? undefined, 'You (Admin)');
         return sendJson(res, 200, { ok: true, items: await suggestions.for(query, who) });
       }
 
       if (req.method === 'GET' && pathname === '/api/lyrics') {
         const track = engine.currentTrack;
         const lines = await lyrics.get(track);
-        lyrics.get(engine.queue[0]); // the next song's, ready when it starts (failures are kept quiet)
+        lyrics.get(engine.queue[0]).catch(() => {}); // the next song's, ready when it starts
         return sendJson(res, 200, { ok: true, trackId: track?.id ?? null, lines });
       }
 
@@ -409,7 +411,7 @@ export async function createApp(config) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
       }
-      return await serveStatic(res, pathname);
+      return await serveStatic(res, pathname, req.method);
     } catch (err) {
       if (err instanceof UserError) {
         return sendJson(res, err.statusCode, { ok: false, error: err.message });

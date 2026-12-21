@@ -113,3 +113,22 @@ test('HEAD answers without opening a stream', () => {
   assert.equal(res.ended, true);
   assert.equal(spawned, 0);
 });
+
+test('starts the encoder again when it dies while people listen', async () => {
+  const encoders = [];
+  const broadcast = new Broadcast({
+    eventBus: { emit() {}, log() {} },
+    spawnEncoder: () => { const e = fakeEncoder(); encoders.push(e); return e; },
+  });
+  const req = new EventEmitter();
+  broadcast.attach(req, fakeResponse());
+  encoders[0].emit('close', 1); // crashed
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(encoders.length, 2, 'a new encoder for the listener');
+
+  req.emit('close'); // the listener leaves: stopped on purpose, no restart
+  encoders[1].emit('close', null);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(encoders.length, 2);
+  broadcast.close();
+});

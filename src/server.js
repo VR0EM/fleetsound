@@ -44,6 +44,6 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 app.server.listen(config.port, () => {
-  const auth = config.accessToken ? 'access token required' : 'open access';
+  const auth = { discord: 'Discord sign-in', token: 'access token required', open: 'open access' }[app.auth.mode];
   console.log(`FleetSound ${VERSION} running on http://localhost:${config.port} (mode: ${config.mode}, ${auth})`);
 });

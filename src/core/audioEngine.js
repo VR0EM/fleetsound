@@ -25,6 +25,16 @@ export function fairIndex(queue, requestedBy, current = null) {
   return index === -1 ? queue.length : index;
 }
 
+/** A shuffled copy (Fisher-Yates: every order equally likely). */
+export function shuffled(list) {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 /** The same song, however it was found: by link, or by its name. */
 const songKeys = (t) => [t.sourceUrl, `${t.artist}|${t.title}`.toLowerCase()].filter(Boolean);
 
@@ -219,11 +229,18 @@ export class AudioEngine {
     return { ok: true };
   }
 
-  /** Who is in the voice channel now; newcomers are announced as 'arrived' (for intros). */
-  setVoiceListeners(listeners) {
+  /**
+   * Who is in the voice channel now (names, and their Discord ids when known); newcomers
+   * are announced as 'arrived' { id, name }, for intros.
+   */
+  setVoiceListeners(listeners, ids = listeners) {
     const known = this.#known;
-    this.#known = this.voiceChannel.connected ? listeners : null;
-    if (known) for (const name of listeners.filter((n) => !known.includes(n))) this.eventBus.emit('arrived', { name });
+    this.#known = this.voiceChannel.connected ? ids : null;
+    if (known) {
+      ids.forEach((id, i) => {
+        if (!known.includes(id)) this.eventBus.emit('arrived', { id: id === listeners[i] ? null : id, name: listeners[i] });
+      });
+    }
     this.voiceChannel.listeners = listeners;
     if (this.voiceChannel.connected && listeners.length === 0) {
       this.autoDisconnectCountdown = this.autoDisconnectDefault;
@@ -548,10 +565,7 @@ export class AudioEngine {
   }
 
   shuffleQueue(actor = 'Web UI') {
-    for (let i = this.queue.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [this.queue[i], this.queue[j]] = [this.queue[j], this.queue[i]];
-    }
+    this.queue = shuffled(this.queue);
     this.eventBus.log('engine', `Queue shuffled by ${actor} (${this.queue.length} tracks).`, 'info');
     this.#broadcast();
     return { ok: true };

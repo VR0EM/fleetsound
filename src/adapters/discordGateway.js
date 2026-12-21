@@ -139,7 +139,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   function syncListeners() {
     const channel = output.connectedChannelId && client.channels.cache.get(output.connectedChannelId);
     if (!channel) return;
-    engine.setVoiceListeners(channel.members.filter((m) => !m.user.bot).map((m) => m.displayName));
+    const people = [...channel.members.filter((m) => !m.user.bot).values()];
+    engine.setVoiceListeners(people.map((m) => m.displayName), people.map((m) => m.id));
   }
 
   // A voice connection that drops for good (not a deliberate leave) ends the session.
@@ -228,7 +229,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
         clientId: client.application.id,
         member: async (userId) => {
           const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
-          return member && { name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
+          return member && { id: member.id, name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
         },
       });
       await guild.commands.set(COMMANDS);
@@ -242,7 +243,10 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     if (after.guild.id !== config.discordGuildId) return;
     if (after.id === client.user.id) {
       if (!after.channelId && engine.voiceChannel.connected) engine.leaveVoice('Disconnected from Discord');
-      else if (after.channelId && after.channelId !== before.channelId) engine.joinVoice(after.channel.name);
+      else if (after.channelId && after.channelId !== before.channelId) {
+        engine.joinVoice(after.channel.name);
+        setImmediate(syncListeners); // moved by someone: count who is in the new channel
+      }
     }
     const botChannel = output.connectedChannelId;
     if (botChannel && (before.channelId === botChannel || after.channelId === botChannel)) syncListeners();
@@ -287,14 +291,14 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
 
     if (sound) {
       // The soundboard message stays as it is; only mistakes get an answer.
-      const res = await discord.handleCommand(member.displayName, `/sound ${sound}`);
+      const res = await discord.handleCommand(member.displayName, `/sound ${sound}`, member.id);
       if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
       return interaction.deferUpdate();
     }
 
     panel.channel = interaction.channel;
     const text = action === 'toggle' ? (engine.isPlaying ? '/pause' : '/resume') : `/${action}`;
-    const res = await discord.handleCommand(member.displayName, text);
+    const res = await discord.handleCommand(member.displayName, text, member.id);
     if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
     return interaction.deferUpdate(); // the panel itself shows the change
   }
@@ -313,7 +317,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   /** /play suggests songs as you type; /sound and /intro the soundboard's sounds. */
   async function onAutocomplete(interaction) {
     if (interaction.commandName === 'play') {
-      const items = (await discord.suggestions?.for(String(interaction.options.getFocused() ?? ''), interaction.member.displayName)) ?? [];
+      const who = { id: interaction.member.id, name: interaction.member.displayName };
+      const items = (await discord.suggestions?.for(String(interaction.options.getFocused() ?? ''), who)) ?? [];
       return interaction.respond(items.slice(0, 25).map(suggestionChoice));
     }
     const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
@@ -347,7 +352,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       }
 
       const [res] = await Promise.all([
-        name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction)),
+        name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction), member.id),
         joining,
         deferring,
       ]);

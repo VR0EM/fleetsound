@@ -31,7 +31,9 @@ jobs:
             echo "A pull request for $latest is already open."; exit 0
           fi
           sum=$(curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/$latest/SHA2-256SUMS" | awk '$2 == "yt-dlp" { print $1 }')
-          if [ ${#sum} -ne 64 ]; then echo "No checksum found for $latest."; exit 1; fi
+          # Both go into sed and the Dockerfile: only accept what they should look like.
+          if ! printf '%s' "$sum" | grep -Eqx '[0-9a-f]{64}'; then echo "No checksum found for $latest."; exit 1; fi
+          if ! printf '%s' "$latest" | grep -Eqx '[0-9.]+'; then echo "Unexpected version: $latest."; exit 1; fi
           sed -i "s/^ARG YT_DLP_VERSION=.*/ARG YT_DLP_VERSION=$latest/; s/^ARG YT_DLP_SHA256=.*/ARG YT_DLP_SHA256=$sum/" Dockerfile
           echo "version=$latest" >> "$GITHUB_OUTPUT"
 

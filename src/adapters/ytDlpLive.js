@@ -274,7 +274,9 @@ export class YtDlpLive {
       child = spawn(this.binary, [...this.#baseArgs(), '--quiet', '-o', '-', ...target], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
-      if (infoFile) child.on('close', () => fs.rm(infoFile, { force: true }, () => {}));
+      // The lookup file goes once yt-dlp is done, or never started.
+      if (infoFile) for (const event of ['close', 'error']) child.once(event, () => fs.rm(infoFile, { force: true }, () => {}));
+      child.stdout.on('error', () => {}); // a late error after kill() destroyed the pipe
       child.stdout.on('data', (chunk) => (bytes += chunk.length));
       child.stdout.pipe(stdout, { end: false });
       child.stderr.on('data', (chunk) => (lastError = String(chunk).trim().split('\n').pop().slice(0, 300)));

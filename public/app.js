@@ -1,7 +1,7 @@
 const BAR_COUNT = 44;
 
 let currentUser = 'You (Admin)';
-let viewerName = null; // the signed-in Discord member
+let viewerKey = null; // the signed-in Discord member: their id (an older sign-in: their name)
 let profiles = {}; // name → { intro, liked: [song keys] }
 let soundNames = [];
 let latestState = null;
@@ -11,6 +11,24 @@ let dragging = null; // the queue row being dragged: the list is not rebuilt mea
 let lastSpotifyKey = null;
 let lastJamKey = null;
 let draggingVolume = false;
+
+/** localStorage that a browser blocking storage (private mode) can't turn into a dead page. */
+const stored = {
+  get(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // not remembered, that's all
+    }
+  },
+};
 
 const el = (id) => document.getElementById(id);
 
@@ -565,15 +583,11 @@ el('themeToggle').addEventListener('click', () => {
   const root = document.documentElement;
   const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
   root.setAttribute('data-theme', next);
-  try {
-    localStorage.setItem('fleetsound-theme', next);
-  } catch {
-    // storage blocked (private mode): the theme just isn't remembered
-  }
+  stored.set('fleetsound-theme', next);
 });
 
 try {
-  const savedTheme = localStorage.getItem('fleetsound-theme');
+  const savedTheme = stored.get('fleetsound-theme');
   if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.setAttribute('data-theme', savedTheme);
   else if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.setAttribute('data-theme', 'light');
 } catch {
@@ -606,6 +620,8 @@ el('quickSpotifyBtn').addEventListener('click', () => {
 });
 
 el('volumeSlider').addEventListener('pointerdown', () => (draggingVolume = true));
+// A click that leaves the value as it was fires no "change": let go of the slider anyway.
+for (const type of ['pointerup', 'pointercancel']) el('volumeSlider').addEventListener(type, () => (draggingVolume = false));
 el('volumeSlider').addEventListener('input', (e) => {
   e.target.style.setProperty('--vol', `${e.target.value}%`);
   el('volumeValue').textContent = `${e.target.value}%`;
@@ -906,7 +922,7 @@ function soundStatus(text) {
 }
 
 // --- Lyrics: the song's lines in the stage, the current one lit, as the song plays ---------
-let lyricsOn = localStorage.getItem('fleetsound-lyrics') === 'on';
+let lyricsOn = stored.get('fleetsound-lyrics') === 'on';
 let lyricsFor; // the track id the shown lines belong to
 let lyricLines = [];
 let litLine = -1;
@@ -938,7 +954,7 @@ async function loadLyrics() {
 
 function showLyrics(on) {
   lyricsOn = on;
-  localStorage.setItem('fleetsound-lyrics', on ? 'on' : 'off');
+  stored.set('fleetsound-lyrics', on ? 'on' : 'off');
   el('lyricsBtn').setAttribute('aria-pressed', String(on));
   el('waveformStage').classList.toggle('show-lyrics', on);
   el('lyrics').hidden = !on;
@@ -970,7 +986,7 @@ el('lyrics').addEventListener('click', (e) => {
 });
 
 // --- Intros and favourites: yours, as a signed-in member (or who you send as, in the simulation) ---
-const me = () => viewerName ?? (latestState?.mode === 'simulation' ? currentUser : null);
+const me = () => viewerKey ?? (latestState?.mode === 'simulation' ? currentUser : null);
 const songKey = (t) => (/^https:\/\//.test(t.sourceUrl ?? '') ? t.sourceUrl : `${t.artist}|${t.title}`.toLowerCase());
 
 function renderMine() {
@@ -1103,7 +1119,7 @@ function connectEvents() {
     });
   on('snapshot', (snap) => {
     retryDelay = 1000;
-    viewerName = snap.viewer?.name ?? null;
+    viewerKey = snap.viewer?.id || snap.viewer?.name || null;
     profiles = snap.profiles ?? {};
     renderViewer(snap.viewer);
     renderListen(snap.listen);

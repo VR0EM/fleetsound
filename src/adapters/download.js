@@ -68,6 +68,9 @@ export class Download {
 
   kill() {
     this.source.kill('SIGKILL');
-    this.#chunks = []; // let the audio go now, not whenever the last reference does
+    // Let the audio go now (readers hold the same array), and let any waiting reader end.
+    this.#chunks.length = 0;
+    this.ended = true;
+    this.#wake();
   }
 }
