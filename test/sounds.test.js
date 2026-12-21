@@ -85,3 +85,16 @@ test('an upload ffmpeg cannot read is refused and leaves nothing behind', async 
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test('uploads that arrive together cannot pass the 100-sound limit', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-sounds-'));
+  test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ffmpeg = path.join(dir, 'ffmpeg'); // stands in for ffmpeg: writes its last argument, the output file
+  fs.writeFileSync(ffmpeg, '#!/bin/sh\nfor last; do :; done\necho ogg > "$last"\n', { mode: 0o755 });
+  const library = new SoundLibrary({ dir: path.join(dir, 'sounds'), ffmpegPath: ffmpeg });
+  const results = await Promise.allSettled(Array.from({ length: 105 }, (_, i) => library.add(`sound ${i}`, Buffer.from('x'))));
+  assert.equal(library.list().length, 100);
+  const refused = results.filter((r) => r.status === 'rejected');
+  assert.equal(refused.length, 5);
+  assert.match(refused[0].reason.message, /soundboard is full/);
+});

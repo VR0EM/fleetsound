@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { EventBus } from '../src/core/eventBus.js';
 import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
 import { SpotifyAdapter } from '../src/adapters/spotifyAdapter.js';
-import { AudioEngine, fairIndex } from '../src/core/audioEngine.js';
+import { AudioEngine, fairIndex, MAX_QUEUE } from '../src/core/audioEngine.js';
 
 function engine() {
   const eventBus = new EventBus();
@@ -81,4 +81,12 @@ test('autoplay skips other uploads, covers and remixes of what just played', asy
   e.skip();
   await wait(1200);
   assert.equal(e.queue[0]?.title, 'The Doors - People Are Strange (Official Audio)', 'another artist first');
+});
+
+test('the queue holds at most MAX_QUEUE songs, and says so before looking anything up', async () => {
+  const e = engine();
+  for (let i = 0; i < MAX_QUEUE + 1; i += 1) await e.enqueue(`song ${i}`, 'Sam'); // the first one starts playing
+  assert.equal(e.queue.length, MAX_QUEUE);
+  await assert.rejects(e.enqueue('one more', 'Sam'), /queue is full/);
+  assert.equal(e.queue.length, MAX_QUEUE);
 });

@@ -7,6 +7,7 @@ import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
 
 import { UserError } from '../core/errors.js';
+import { Gate } from '../core/gate.js';
 
 const run = promisify(execFile);
 
@@ -52,6 +53,9 @@ const INFO_MAX = 8;
 // otherwise download forever into memory. Costs nothing extra for ordinary songs.
 export const SEARCH_DEPTH = 5;
 export const PLAYABLE = '!is_live & duration <=? 7200';
+// Each lookup is a yt-dlp process of about 50 MB: a few at once, a short line, then "busy".
+export const LOOKUPS_AT_ONCE = 3;
+export const LOOKUPS_WAITING = 20;
 const MAX_DOWNLOADS_REACHED = 101; // yt-dlp's exit code once --max-downloads is hit
 
 /** The yt-dlp target for a user's input: the link itself, or a search. */
@@ -67,6 +71,7 @@ export class YtDlpLive {
     this.binary = binary;
     this.ytDlpVersion = 'unknown';
     this.lastCookieError = false;
+    this.lookups = new Gate(LOOKUPS_AT_ONCE, LOOKUPS_WAITING, 'FleetSound is busy looking up songs: try again in a moment.');
     this.infos = new Map(); // track id -> { json, at }, see INFO_TTL_MS
   }
 
@@ -108,7 +113,11 @@ export class YtDlpLive {
     return ['--no-playlist', '--no-warnings', '-f', 'bestaudio/best', ...filterArgs, ...cookieArgs];
   }
 
-  async #ytDlp(args, options) {
+  #ytDlp(args, options) {
+    return this.lookups.run(() => this.#lookup(args, options));
+  }
+
+  async #lookup(args, options) {
     try {
       const { stdout } = await run(this.binary, [...this.#baseArgs(options), ...args], {
         timeout: 45_000,
@@ -186,7 +195,7 @@ export class YtDlpLive {
     if (!id) id = (await this.resolveQuery(`${seed.artist} ${seed.title}`, 'Autoplay')).sourceUrl?.match(/[?&]v=([\w-]{11})/)?.[1];
     if (!id) return [];
     // Without --no-playlist: a watch link with a mix list is the mix.
-    const { stdout } = await run(
+    const { stdout } = await this.lookups.run(() => run(
       this.binary,
       [
         '--no-warnings', '--flat-playlist', '--playlist-end', '12', '--dump-single-json',
@@ -194,7 +203,7 @@ export class YtDlpLive {
         '--', `https://www.youtube.com/watch?v=${id}&list=RD${id}`,
       ],
       { timeout: 45_000, maxBuffer: 8 * 1024 * 1024 }
-    );
+    ));
     return (parseJson(stdout).entries ?? [])
       .filter((e) => e.id && e.id !== id && e.duration && e.duration <= MAX_TRACK_SECONDS && !e.live_status?.includes('live'))
       .map((e) =>

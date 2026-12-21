@@ -58,16 +58,22 @@ export class SoundLibrary {
 
   async add(rawName, data) {
     const name = soundName(rawName);
-    if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
-      throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
-    }
+    this.#checkRoom(name);
     // One upload at a time: loudness normalising is heavy, and the music must not stutter.
     const turn = this.#queue.then(() => this.#store(name, data));
     this.#queue = turn.catch(() => {});
     return turn;
   }
 
+  // Checked again when its turn comes: uploads that started together must not all pass the first check.
+  #checkRoom(name) {
+    if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
+      throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
+    }
+  }
+
   async #store(name, data) {
+    this.#checkRoom(name);
     const tag = crypto.randomUUID(); // never the files of another upload
     const upload = path.join(this.dir, `.upload-${tag}`);
     const out = path.join(this.dir, `.${tag}.ogg`);
