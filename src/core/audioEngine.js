@@ -6,6 +6,7 @@ export const LOOP_MODES = ['off', 'track', 'queue'];
 
 const NOT_IN_VOICE = 'FleetSound is not in a voice channel. Use /join first.';
 const MAX_HISTORY = 100;
+export const MAX_QUEUE = 300; // a queue this long is no plan, and every open page gets it on each change
 // After FleetSound pauses Spotify itself, a "playing" event already on its way is stale.
 const SPOTIFY_QUIET_MS = 3000;
 export const AUTOPLAY = 'Autoplay'; // who "requested" the songs autoplay picks
@@ -261,6 +262,7 @@ export class AudioEngine {
       throw new UserError('Query or URL cannot be empty.');
     }
     input = input.trim();
+    this.#roomFor(1); // before any lookup is started
     if (!this.voiceChannel.connected) {
       // A live bot can only join the channel of whoever asks, which the Discord gateway handles.
       if (this.output.live) throw new UserError('FleetSound is not in a voice channel. Use /play or /join in Discord.');
@@ -299,7 +301,14 @@ export class AudioEngine {
     return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy);
   }
 
+  #roomFor(count) {
+    if (this.queue.length + count > MAX_QUEUE) {
+      throw new UserError(`The queue is full (${MAX_QUEUE} songs): let some play first.`);
+    }
+  }
+
   #queueUp(addedTracks, requestedBy) {
+    this.#roomFor(addedTracks.length);
     for (const track of addedTracks) this.#add(track);
 
     if (this.activeSource === 'SPOTIFY_CONNECT' && !this.isPlaying && this.handoverPolicy !== 'strict_lock') {

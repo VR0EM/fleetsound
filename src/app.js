@@ -20,6 +20,8 @@ import { Suggestions } from './suggest.js';
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY_BYTES = 64 * 1024;
+// An upload waits in memory (up to 5 MB) until it has been processed: only a few at a time.
+const MAX_UPLOADS_AT_ONCE = 3;
 const SSE_HEARTBEAT_MS = 25_000;
 // A stalled SSE client (a sleeping laptop, a dead proxy) is dropped before its buffer grows.
 const SSE_MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -193,6 +195,7 @@ export async function createApp(config) {
   const broadcast = output?.broadcast ?? null;
   const startedAt = Date.now();
   const sseClients = new Set();
+  let uploading = 0;
   // Every event goes to every open Web UI, turned into text once for all of them.
   eventBus.subscribe((event, payload) => {
     if (!sseClients.size) return;
@@ -401,7 +404,15 @@ export async function createApp(config) {
 
       if (req.method === 'POST' && pathname === '/api/sounds/upload') {
         const name = text(url.searchParams.get('name') ?? undefined, 'name', { max: 40 });
-        return sendJson(res, 200, await soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI')));
+        if (uploading >= MAX_UPLOADS_AT_ONCE) {
+          throw Object.assign(new UserError('Other sounds are still being added: try again in a moment.'), { statusCode: 429 });
+        }
+        uploading += 1;
+        try {
+          return sendJson(res, 200, await soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI')));
+        } finally {
+          uploading -= 1;
+        }
       }
 
       const route = routes[`${req.method} ${pathname}`];

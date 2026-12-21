@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **One member can no longer overload the bot.** Song lookups run three at a time (a short line waits, the rest hear "busy"), the queue holds at most 300 songs, at most three sound uploads are handled at once, and the soundboard's 100-sound limit also holds for uploads that arrive together.
+
 ## 1.1.2 (2026-12-21)
 
 - **Intros and favourites follow your Discord account**, not your nickname: changing it keeps them, and someone taking an old nickname gets nothing. Profiles saved by nickname move over by themselves.

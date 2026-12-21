@@ -148,3 +148,19 @@ describe('HTTP API with ACCESS_TOKEN', () => {
     assert.equal(bearer.status, 200);
   });
 });
+
+describe('sound uploads', () => {
+  it('handles only a few uploads at once and answers the rest with 429', async () => {
+    const { app, base } = await start();
+    try {
+      // Stands in for a slow transcode, so the uploads overlap.
+      app.soundboard.add = async (name) => { await new Promise((resolve) => setTimeout(resolve, 200)); return { ok: true, name }; };
+      const upload = (name) => fetch(`${base}/api/sounds/upload?name=${name}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: Buffer.from('RIFF') });
+      const statuses = (await Promise.all(Array.from({ length: 6 }, (_, i) => upload(`s${i}`)))).map((r) => r.status).sort();
+      assert.deepEqual(statuses, [200, 200, 200, 429, 429, 429]);
+      assert.equal((await upload('later')).status, 200, 'and it works again afterwards');
+    } finally {
+      await app.close();
+    }
+  });
+});
