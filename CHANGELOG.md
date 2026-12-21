@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.8 (2026-12-21)
+
+- **Updates reach every browser at once.** The page asks for its script and styles by version, so a browser that kept an old `app.js` (Cloudflare tells it to for 4 hours when an app says nothing, as FleetSound did up to 1.1.5) no longer runs it next to a new page. That left the soundboard volume slider moving without doing anything.
+
 ## 1.1.7 (2026-12-21)
 
 - **The soundboard volume slider works in every browser.** It no longer rewrote its own value while being moved (which kept some browsers from reporting the change), the server's updates no longer move it back mid-drag, and a release anywhere saves it.

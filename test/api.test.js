@@ -108,6 +108,15 @@ describe('HTTP API', () => {
     assert.equal((await fetch(`${ctx.base}/api/state`)).headers.get('cache-control'), 'private, no-store');
   });
 
+  it('asks for its script and styles by version, so no browser keeps old ones after an update', async () => {
+    const page = await fetch(`${ctx.base}/`).then((r) => r.text());
+    const { version } = await fetch(`${ctx.base}/api/health`).then((r) => r.json());
+    for (const file of ['/app.js', '/styles.css']) {
+      assert.ok(page.includes(`"${file}?v=${version}"`), file);
+      assert.equal((await fetch(`${ctx.base}${file}?v=${version}`)).status, 200);
+    }
+  });
+
   it('answers HEAD for files with headers only', async () => {
     const res = await fetch(`${ctx.base}/app.js`, { method: 'HEAD' });
     assert.equal(res.status, 200);

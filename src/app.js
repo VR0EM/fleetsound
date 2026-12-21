@@ -364,7 +364,7 @@ export async function createApp(config) {
     // Behind a login, so never kept by a proxy or CDN (Cloudflare would otherwise serve an
     // old app.js after an update); the browser asks again each time and gets a 304 when
     // nothing changed.
-    const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+    const etag = `"${VERSION}-${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
     const headers = { ...SECURITY_HEADERS, 'Cache-Control': 'private, no-cache', ETag: etag };
     const asked = String(req.headers['if-none-match'] ?? '').split(',').map((t) => t.trim().replace(/^W\//, ''));
     if (asked.includes(etag)) {
@@ -372,7 +372,11 @@ export async function createApp(config) {
       return res.end();
     }
     res.writeHead(200, { ...headers, 'Content-Type': MIME_TYPES[path.extname(filePath)] || 'application/octet-stream' });
-    res.end(req.method === 'HEAD' ? undefined : await fs.readFile(filePath)); // HEAD: headers only
+    if (req.method === 'HEAD') return res.end(); // headers only
+    const file = await fs.readFile(filePath);
+    // The page asks for its script and styles by version: a browser that was once told to
+    // keep app.js for hours (Cloudflare's default) still gets the new one after an update.
+    res.end(path.basename(filePath) === 'index.html' ? String(file).replace(/"(\/(?:app\.js|styles\.css))"/g, `"$1?v=${VERSION}"`) : file);
   }
 
   const server = http.createServer(async (req, res) => {
