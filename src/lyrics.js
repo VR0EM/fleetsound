@@ -4,7 +4,7 @@
  * opens the lyrics. LYRICS=off turns this off.
  */
 
-import { cleanTrack } from './core/titles.js';
+import { cleanTrack, plain } from './core/titles.js';
 
 export { cleanTrack };
 
@@ -24,6 +24,21 @@ export function parseLrc(lrc = '') {
   return lines.sort((a, b) => a.at - b.at);
 }
 
+/**
+ * The LRCLIB entry timed for this upload: synced, within five seconds of its length, and
+ * first one named like the upload itself ("Song (Official Music Video)" is timed for the
+ * video, which often starts later than the album version of the same length), then the
+ * closest in length.
+ */
+export function bestMatch(results, track) {
+  const upload = plain(track.title);
+  const named = (r) => [r.trackName, r.albumName, `${r.artistName} ${r.trackName}`].some((n) => plain(n ?? '') === upload);
+  const gap = (r) => (track.duration ? Math.abs(r.duration - track.duration) : 0);
+  return results
+    .filter((r) => r?.syncedLyrics && gap(r) <= 5)
+    .sort((a, b) => named(b) - named(a) || gap(a) - gap(b))[0] ?? null;
+}
+
 export class Lyrics {
   #cache = new Map(); // "artist|title" → lines (or [] for none)
   #pending = new Map(); // the same song asked for by several browsers at once: one lookup
@@ -37,28 +52,25 @@ export class Lyrics {
   /** Timed lines for `track`, or [] when LRCLIB has none. */
   async get(track) {
     if (!this.enabled || !track) return [];
-    const { title, artist } = cleanTrack(track);
-    const key = `${artist}|${title}`.toLowerCase();
+    // Per upload, not per song: a music video and the album version are timed differently.
+    const key = `${track.title}|${track.artist}|${Math.round(track.duration || 0)}`.toLowerCase();
     if (this.#cache.has(key)) return this.#cache.get(key);
     if (!this.#pending.has(key)) {
-      this.#pending.set(key, this.#load(key, artist, title, track.duration).finally(() => this.#pending.delete(key)));
+      this.#pending.set(key, this.#load(key, track).finally(() => this.#pending.delete(key)));
     }
     return this.#pending.get(key);
   }
 
-  async #load(key, artist, title, duration) {
+  async #load(key, track) {
+    const { title, artist } = cleanTrack(track);
     let lines = [];
     try {
-      const exact = await this.#ask(`/get?${new URLSearchParams({ artist_name: artist, track_name: title, duration: String(duration || '') })}`);
-      lines = parseLrc(exact?.syncedLyrics);
-      if (!lines.length) {
-        // Not found as is: search, and take a synced result of about the same length.
-        const found = await this.#ask(`/search?${new URLSearchParams({ q: `${artist} ${title}` })}`);
-        const match = (Array.isArray(found) ? found : []).find(
-          (r) => r.syncedLyrics && (!duration || Math.abs(r.duration - duration) <= 5)
-        );
-        lines = parseLrc(match?.syncedLyrics);
-      }
+      // The exact song and a search, side by side; the best timed match of the two wins.
+      const [exact, found] = await Promise.all([
+        this.#ask(`/get?${new URLSearchParams({ artist_name: artist, track_name: title, duration: String(track.duration || '') })}`),
+        this.#ask(`/search?${new URLSearchParams({ q: `${artist} ${title}` })}`),
+      ]);
+      lines = parseLrc(bestMatch([exact, ...(Array.isArray(found) ? found : [])], track)?.syncedLyrics);
     } catch (err) {
       this.eventBus?.log('lyrics', `Could not reach LRCLIB: ${err.message}`, 'warn');
       return []; // not cached: maybe next time

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Lyrics, cleanTrack, parseLrc } from '../src/lyrics.js';
+import { Lyrics, bestMatch, cleanTrack, parseLrc } from '../src/lyrics.js';
 
 test('cleans YouTube titles down to artist and song', () => {
   assert.deepEqual(cleanTrack({ title: "Elton John - I'm Still Standing (Lyrics)", artist: 'Taj Tracks' }), { artist: 'Elton John', title: "I'm Still Standing" });
@@ -51,4 +51,14 @@ test('says nothing when turned off or offline, and tries again later', async () 
   assert.deepEqual(await lyrics.get({ title: 'x', artist: 'y' }), []);
   up = true;
   assert.deepEqual(await lyrics.get({ title: 'x', artist: 'y' }), [{ at: 1, text: 'hi' }]);
+});
+
+test('prefers the lyrics timed for this very upload over another version of the same length', () => {
+  const track = { title: 'Bruno Mars - When I Was Your Man (Official Music Video)', artist: 'Bruno Mars', duration: 234 };
+  const album = { artistName: 'Bruno Mars', trackName: 'When I Was Your Man', albumName: 'Unorthodox Jukebox', duration: 233, syncedLyrics: '[00:13.24]a' };
+  const video = { artistName: 'Bruno Mars', trackName: 'When I Was Your Man (Official Music Video)', duration: 234.1, syncedLyrics: '[00:25.05]a' };
+  const plainOnly = { trackName: 'When I Was Your Man', duration: 234, plainLyrics: 'a' };
+  assert.equal(bestMatch([album, plainOnly, video], track), video);
+  assert.equal(bestMatch([album, { ...album, duration: 250 }], { ...track, title: 'When I Was Your Man' }), album, 'else the closest length');
+  assert.equal(bestMatch([{ ...album, duration: 214 }], track), null, 'never a version of another length');
 });

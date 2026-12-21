@@ -389,8 +389,7 @@ export class VoiceOutput {
 
   /**
    * Where `trackId` is, as heard: its start offset plus what the mixer played of it, less
-   * what still waits behind the mixer. Null until its audio started (it may still buffer,
-   * while the previous song plays on).
+   * what still waits behind the mixer. Null until its audio started (while it buffers).
    */
   position(trackId) {
     if (this.#heard?.id !== trackId) return null;

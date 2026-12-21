@@ -12,6 +12,7 @@
 - **Favourites.** The heart in the web remote or `/like` saves the playing song; `/favorites` (or the button in an empty queue) queues yours, shuffled.
 - **Drag to reorder.** Songs in the web remote's queue move by their grip, with a mouse or a finger, or with the arrow keys.
 - **A clearer queue.** The web remote's queue shows what is playing, what is up next (with covers, the total time and a Clear button) and the last five songs, which you can queue again.
+- **Safer uploads.** ffmpeg reads an uploaded sound only as an ordinary audio or video file, never as a playlist or anything else that points to other files or URLs.
 - **Recaps.** When FleetSound leaves a voice channel after three songs or more, it posts the set: songs, time, top DJ, the song on repeat and the quickest skip. `/recap` does the same for the last seven days. Plays are kept for 30 days in `STATE_PATH`.
 
 ## 1.0.0 (2026-12-21)

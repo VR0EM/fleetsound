@@ -61,7 +61,7 @@ test('adding and removing a sound updates everyone', async () => {
 test('the library lists the .ogg files in its folder and removes them', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-sounds-'));
   try {
-    for (const file of ['wow.ogg', 'airhorn.ogg', '.half.ogg.part', 'notes.txt']) fs.writeFileSync(path.join(dir, file), 'x');
+    for (const file of ['wow.ogg', 'airhorn.ogg', '.half.ogg.part', '.0f1e.ogg', 'notes.txt']) fs.writeFileSync(path.join(dir, file), 'x');
     const library = new SoundLibrary({ dir });
     assert.deepEqual(library.list(), ['airhorn', 'wow']);
     assert.equal(library.path('wow'), path.join(dir, 'wow.ogg'));

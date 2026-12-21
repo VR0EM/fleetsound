@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 
 import { UserError } from './core/errors.js';
 
@@ -14,6 +15,10 @@ export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_SECONDS = 15;
 const MAX_SOUNDS = 100;
 const COOLDOWN_MS = 1000; // per person: friends, but still
+// What ffmpeg may read an upload as: ordinary audio and video files only. Playlists and
+// other formats that point elsewhere (HLS, concat, ...) could make it fetch URLs or read
+// other files on the server, so they are refused, and so is every protocol but the file.
+const UPLOAD_FORMATS = 'mp3,ogg,wav,flac,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,aac,aiff,caf,wv,asf';
 const INTRO_COOLDOWN_MS = 60_000; // hopping in and out of voice is not a soundboard
 
 /** "Sad Trombone " → "sad trombone"; letters, digits, spaces, - and _ only. */
@@ -35,7 +40,8 @@ export class SoundLibrary {
     this.eventBus = eventBus;
     try {
       fs.mkdirSync(dir, { recursive: true });
-      this.#names = fs.readdirSync(dir).filter((f) => f.endsWith('.ogg')).map((f) => f.slice(0, -4)).sort();
+      // Not the hidden files of an upload that was cut off halfway.
+      this.#names = fs.readdirSync(dir).filter((f) => f.endsWith('.ogg') && !f.startsWith('.')).map((f) => f.slice(0, -4)).sort();
     } catch (err) {
       eventBus?.log('sounds', `Could not open ${dir}: ${err.message}`, 'warn');
     }
@@ -54,8 +60,9 @@ export class SoundLibrary {
     if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
       throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
     }
-    const upload = path.join(this.dir, `.upload-${Date.now()}`);
-    const out = path.join(this.dir, `.${name}.ogg`);
+    const tag = crypto.randomUUID(); // two uploads at once never share a file
+    const upload = path.join(this.dir, `.upload-${tag}`);
+    const out = path.join(this.dir, `.${tag}.ogg`);
     fs.writeFileSync(upload, data);
     try {
       await this.#transcode(upload, out);
@@ -78,7 +85,8 @@ export class SoundLibrary {
 
   #transcode(input, output) {
     const args = [
-      '-loglevel', 'error', '-y', '-i', input, '-t', String(MAX_SECONDS), '-vn',
+      '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-format_whitelist', UPLOAD_FORMATS,
+      '-i', input, '-t', String(MAX_SECONDS), '-vn',
       '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', '-ac', '2',
       '-c:a', 'libopus', '-b:a', '128k', output,
     ];

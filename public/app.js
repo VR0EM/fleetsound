@@ -895,7 +895,8 @@ const me = () => viewerName ?? (latestState?.mode === 'simulation' ? currentUser
 const songKey = (t) => (/^https:\/\//.test(t.sourceUrl ?? '') ? t.sourceUrl : `${t.artist}|${t.title}`.toLowerCase());
 
 function renderMine() {
-  const mine = profiles[me()] ?? { intro: null, liked: [] };
+  // Own keys only: a member called "constructor" must not find Object's.
+  const mine = Object.hasOwn(profiles, me() ?? '') ? profiles[me()] : { intro: null, liked: [] };
   const track = latestState?.currentTrack;
   const like = el('likeBtn');
   like.hidden = !me() || !track;
