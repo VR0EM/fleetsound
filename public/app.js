@@ -523,6 +523,11 @@ async function spotifyAction(action) {
   }, 6000);
 }
 
+/** What every slash command does, under the Discord tab (the same list /help shows). */
+function renderCommands(commands) {
+  el('commandList').innerHTML = commands.map(([command, what]) => `<dt>${escapeHtml(command)}</dt><dd>${escapeHtml(what)}</dd>`).join('');
+}
+
 function renderDiscordMessages(messages) {
   const feed = el('chatFeed');
   const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24;
@@ -1129,6 +1134,7 @@ function connectEvents() {
     el('version').textContent = snap.version ? `v${snap.version}` : '';
     renderEngine(snap.engine);
     renderDiscordMessages(snap.discordMessages);
+    renderCommands(snap.commands ?? []);
     renderLogs(snap.logs);
   });
   on('state', renderEngine);

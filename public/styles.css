@@ -1152,6 +1152,54 @@ input:focus-visible {
   color: var(--ink-secondary);
 }
 
+.command-list {
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 0 14px;
+}
+
+.command-list summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  padding: 11px 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.command-list summary::after {
+  content: "+";
+  color: var(--ink-tertiary);
+}
+
+.command-list[open] summary::after {
+  content: "−";
+}
+
+.command-list dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 18px;
+  padding: 4px 0 14px;
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 0.8rem;
+}
+
+.command-list dt {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.command-list dd {
+  margin: 0;
+  color: var(--ink-tertiary);
+}
+
 .chat-feed {
   flex: 1;
   min-height: 240px;

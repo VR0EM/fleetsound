@@ -53,12 +53,12 @@ export const COMMANDS = [
   new SlashCommandBuilder().setName('like').setDescription('Save the song that plays to your favourites (again to remove it)'),
   new SlashCommandBuilder().setName('favorites').setDescription('Queue your favourite songs, shuffled'),
   new SlashCommandBuilder().setName('recap').setDescription('The last seven days in music'),
-  new SlashCommandBuilder().setName('help').setDescription('List the commands'),
+  new SlashCommandBuilder().setName('help').setDescription('What every command does (only you see it)'),
 ].map((command) => command.toJSON());
 
 const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', 'help', 'autoplay', 'turns', 'intro', 'like']);
 // Commands whose answer only matters to whoever used them: no message in the channel.
-const QUIET = new Set(['sound', 'intro', 'like']);
+const QUIET = new Set(['sound', 'intro', 'like', 'help']);
 const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
 const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
 
@@ -382,7 +382,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
         return;
       }
       if (QUIET.has(name)) {
-        await interaction.editReply({ content: res.reply, allowedMentions: NO_MENTIONS });
+        // Only for whoever asked: as a card when there is one (/help), else one line.
+        await interaction.editReply(res.card ? { embeds: [toEmbed(res.card)], allowedMentions: NO_MENTIONS } : { content: res.reply, allowedMentions: NO_MENTIONS });
         return;
       }
       const components = res.sounds ? soundButtons(res.sounds) : [];

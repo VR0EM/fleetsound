@@ -383,7 +383,11 @@ export class DiscordAdapter {
       case '/help':
         return {
           reply: `Commands: ${COMMAND_HELP.map(([c]) => c).join(', ')}`,
-          card: { title: 'FleetSound commands', description: COMMAND_HELP.map(([c, d]) => `\`${c}\` ${d}`).join('\n') },
+          card: {
+            title: 'FleetSound commands',
+            description: COMMAND_HELP.map(([c, d]) => `\`${c}\` ${d}`).join('\n'),
+            footer: 'Only you see this · the web remote lists them too, under Discord',
+          },
         };
 
       default:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4 (2026-12-21)
+
+- **Every command explained.** `/help` now answers only whoever asked, with what each command does, and the web remote lists the same under Discord → Slash commands.
+
 ## 1.1.3 (2026-12-21)
 
 - **Admins.** `ADMIN_ROLE` names a role in your server whose members may change the settings, control Spotify Connect and remove sounds; everyone else still plays, queues and uses the soundboard. The server's owner and the access token always may. Without it, nothing changes.

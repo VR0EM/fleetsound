@@ -8,7 +8,7 @@ import { UserError } from './core/errors.js';
 import { AudioEngine, shuffled } from './core/audioEngine.js';
 import { YtDlpAdapter } from './adapters/ytDlpAdapter.js';
 import { SpotifyAdapter } from './adapters/spotifyAdapter.js';
-import { DiscordAdapter } from './adapters/discordAdapter.js';
+import { COMMAND_HELP, DiscordAdapter } from './adapters/discordAdapter.js';
 import { createAuth } from './auth.js';
 import { keepState, loadState } from './store.js';
 import { Diary } from './recap.js';
@@ -245,6 +245,7 @@ export async function createApp(config) {
     profiles: profiles.summary(),
     engine: viewer.admin ? engine.getState() : forEveryone(engine.getState()),
     discordMessages: discord.getMessages(),
+    commands: COMMAND_HELP,
     logs: eventBus.logs,
   });
 
