@@ -59,6 +59,11 @@ export class Diary {
     }
   }
 
+  /** The clock of the song that plays (a 'tick'). */
+  heard({ id, elapsed }) {
+    if (this.#current?.id === id) this.#current.played = Math.max(this.#current.played, elapsed || 0);
+  }
+
   /** The last seven days. */
   week() {
     const since = this.now() - WEEK_MS;

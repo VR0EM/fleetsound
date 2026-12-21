@@ -22,6 +22,7 @@ export class Mixer extends Readable {
   #gain = 1;
   #wanting = false;
   #lastMusicAt = 0;
+  #musicFrames = 0; // frames of the current music played so far: its true position
   #kick = () => this.#pump();
 
   constructor({ soundGain = 0.9 } = {}) {
@@ -42,6 +43,7 @@ export class Mixer extends Readable {
     this.#dropMusic();
     const music = { stream, paused: false, live, onEnd };
     this.#music = music;
+    this.#musicFrames = 0;
     stream.on('readable', this.#kick);
     stream.once('end', () => {
       if (this.#music !== music) return;
@@ -50,11 +52,6 @@ export class Mixer extends Readable {
       this.#pump();
     });
     this.#pump();
-  }
-
-  /** The current music's end no longer counts (it is about to be replaced). */
-  ignoreMusicEnd() {
-    if (this.#music) this.#music.onEnd = null;
   }
 
   clearMusic() {
@@ -73,6 +70,11 @@ export class Mixer extends Readable {
   /** Whether music is coming out right now (not paused, not waiting for data). */
   musicAudible() {
     return Boolean(this.#music && !this.#music.paused && Date.now() - this.#lastMusicAt < 1000);
+  }
+
+  /** Seconds of the current music handed on so far (not counting pauses or stalls). */
+  get musicSeconds() {
+    return (this.#musicFrames * FRAME_BYTES) / (48000 * 2 * 2);
   }
 
   /** Mix `stream` over the music; the oldest of more than three sounds is cut off. */
@@ -136,9 +138,13 @@ export class Mixer extends Readable {
     const music = this.#music && !this.#music.paused ? read(this.#music.stream) : null;
     const sounds = this.#sounds.map((s) => read(s.stream)).filter(Boolean);
     if (!music && !sounds.length) return null;
-    if (music) this.#lastMusicAt = Date.now();
+    if (music) {
+      this.#lastMusicAt = Date.now();
+      this.#musicFrames += 1;
+    }
 
-    const out = Buffer.alloc(FRAME_BYTES);
+    if (music && !sounds.length && this.#gain === 1) return music; // nothing to mix
+    const out = Buffer.allocUnsafe(FRAME_BYTES); // every byte is written below
     for (let i = 0; i < FRAME_BYTES; i += 2) {
       let sample = music ? music.readInt16LE(i) * this.#gain : 0;
       for (const sound of sounds) sample += sound.readInt16LE(i) * this.soundGain;

@@ -1,4 +1,5 @@
 import { UserError } from './errors.js';
+import { cleanTrack, plain } from './titles.js';
 
 export const HANDOVER_POLICIES = ['queue_priority', 'spotify_priority', 'strict_lock'];
 export const LOOP_MODES = ['off', 'track', 'queue'];
@@ -7,6 +8,25 @@ const NOT_IN_VOICE = 'FleetSound is not in a voice channel. Use /join first.';
 const MAX_HISTORY = 100;
 // After FleetSound pauses Spotify itself, a "playing" event already on its way is stale.
 const SPOTIFY_QUIET_MS = 3000;
+export const AUTOPLAY = 'Autoplay'; // who "requested" the songs autoplay picks
+
+/**
+ * Where a new song by `requestedBy` goes in a fair queue: everyone's first song before
+ * anyone's second. Rounds are counted per person, the song playing now as their first.
+ */
+export function fairIndex(queue, requestedBy, current = null) {
+  const mine = (current?.requestedBy === requestedBy ? 1 : 0) + queue.filter((t) => t.requestedBy === requestedBy).length + 1;
+  const rounds = new Map(current ? [[current.requestedBy, 1]] : []);
+  const index = queue.findIndex((t) => {
+    const round = (rounds.get(t.requestedBy) ?? 0) + 1;
+    rounds.set(t.requestedBy, round);
+    return round > mine;
+  });
+  return index === -1 ? queue.length : index;
+}
+
+/** The same song, however it was found: by link, or by its name. */
+const songKeys = (t) => [t.sourceUrl, `${t.artist}|${t.title}`.toLowerCase()].filter(Boolean);
 
 
 /**
@@ -19,6 +39,7 @@ const SPOTIFY_QUIET_MS = 3000;
  *  - setVolume(volume): change the volume of whatever plays, at once
  *  - onEnd(fn):  called when the current queue stream finishes on its own
  *  - isAudible(): whether sound is actually coming out (the clock only runs then)
+ *  - position(trackId), optional: seconds of that queue track heard so far, or null
  */
 const SILENT_OUTPUT = {
   live: false,
@@ -36,6 +57,8 @@ const SILENT_OUTPUT = {
 
 export class AudioEngine {
   #playToken = 0;
+  #fillingFor = null; // the song autoplay looked up a follow-up for
+  #known = null; // who was in the voice channel at the last count; null right after joining
   #spotifyQuietUntil = 0;
 
   constructor({ eventBus, ytDlp, spotify, output = SILENT_OUTPUT, config = {} }) {
@@ -51,11 +74,14 @@ export class AudioEngine {
     this.isPlaying = false;
     this.volume = config.defaultVolume ?? 75;
     this.loopMode = 'off';
+    this.fairQueue = false; // take turns: everyone's first song before anyone's second
+    this.autoplay = false; // when the queue runs out, keep going with related songs
 
     // The simulation starts in a pretend channel; a live bot starts outside any channel.
     this.voiceChannel = output.live
       ? { connected: false, name: null, listeners: [] }
       : { connected: true, name: '#music-lounge', listeners: ['You (Admin)', 'Alex', 'Sam'] };
+    if (this.voiceChannel.connected) this.#known = this.voiceChannel.listeners;
 
     output.onEnd(() => {
       if (this.activeSource !== 'QUEUE' || !this.currentTrack) return;
@@ -82,8 +108,17 @@ export class AudioEngine {
     }
   }
 
+  /** A queue song's position, as heard: what the output actually played of it. */
+  #syncClock() {
+    const track = this.currentTrack;
+    if (!track || this.activeSource !== 'QUEUE' || !this.output.position) return;
+    const at = this.output.position(track.id);
+    if (at !== null) track.elapsed = Math.min(track.duration, Math.round(at * 100) / 100);
+  }
+
   /** A detached copy: callers can't mutate engine internals through it. */
   getState() {
+    this.#syncClock();
     return structuredClone({
       mode: this.mode,
       activeSource: this.activeSource,
@@ -91,11 +126,14 @@ export class AudioEngine {
       isPlaying: this.isPlaying,
       volume: this.volume,
       loopMode: this.loopMode,
+      fairQueue: this.fairQueue,
+      autoplay: this.autoplay,
       voiceChannel: this.voiceChannel,
       autoDisconnectCountdown: this.autoDisconnectCountdown,
       currentTrack: this.currentTrack,
       queue: this.queue,
       historyCount: this.history.length,
+      recent: this.history.slice(-5).reverse(),
       spotify: this.spotify.getSession(),
       ytDlp: this.ytDlp.getStatus(),
       pipeline: this.#getPipelineSummary(),
@@ -105,11 +143,14 @@ export class AudioEngine {
   /** What survives a restart: the settings, and the queue with an interrupted song first. */
   persistent() {
     const queue = this.activeSource === 'QUEUE' && this.currentTrack ? [this.currentTrack, ...this.queue] : this.queue;
-    return structuredClone({ volume: this.volume, loopMode: this.loopMode, handoverPolicy: this.handoverPolicy, queue });
+    const { volume, loopMode, handoverPolicy, fairQueue, autoplay } = this;
+    return structuredClone({ volume, loopMode, handoverPolicy, fairQueue, autoplay, queue });
   }
 
   /** Takes back what persistent() gave, skipping anything that doesn't look right. */
-  restore({ volume, loopMode, handoverPolicy, queue } = {}) {
+  restore({ volume, loopMode, handoverPolicy, fairQueue, autoplay, queue } = {}) {
+    if (typeof fairQueue === 'boolean') this.fairQueue = fairQueue;
+    if (typeof autoplay === 'boolean') this.autoplay = autoplay;
     if (Number.isFinite(volume)) this.volume = Math.max(0, Math.min(100, volume));
     if (LOOP_MODES.includes(loopMode)) this.loopMode = loopMode;
     if (HANDOVER_POLICIES.includes(handoverPolicy)) this.handoverPolicy = handoverPolicy;
@@ -147,6 +188,7 @@ export class AudioEngine {
 
   joinVoice(channelName = '#music-lounge') {
     if (this.voiceChannel.connected && this.voiceChannel.name === channelName) return { ok: true };
+    this.#known = null; // who is already there did not just arrive
     this.voiceChannel.connected = true;
     this.voiceChannel.name = channelName;
     if (!this.output.live && this.voiceChannel.listeners.length === 0) {
@@ -167,6 +209,7 @@ export class AudioEngine {
     this.#playToken += 1;
     this.currentTrack = null;
     this.output.disconnect();
+    this.#known = null;
     this.voiceChannel.connected = false;
     this.isPlaying = false;
     this.activeSource = 'IDLE';
@@ -176,7 +219,11 @@ export class AudioEngine {
     return { ok: true };
   }
 
+  /** Who is in the voice channel now; newcomers are announced as 'arrived' (for intros). */
   setVoiceListeners(listeners) {
+    const known = this.#known;
+    this.#known = this.voiceChannel.connected ? listeners : null;
+    if (known) for (const name of listeners.filter((n) => !known.includes(n))) this.eventBus.emit('arrived', { name });
     this.voiceChannel.listeners = listeners;
     if (this.voiceChannel.connected && listeners.length === 0) {
       this.autoDisconnectCountdown = this.autoDisconnectDefault;
@@ -223,7 +270,20 @@ export class AudioEngine {
       addedTracks.push(...[].concat(await this.ytDlp.resolveQuery(input, requestedBy, origin)));
     }
 
-    this.queue.push(...addedTracks);
+    return this.#queueUp(addedTracks, requestedBy);
+  }
+
+  /** Songs already known (favourites): queued as they are, without looking them up again. */
+  enqueueSaved(saved, requestedBy) {
+    if (!this.voiceChannel.connected) {
+      if (this.output.live) throw new UserError('FleetSound is not in a voice channel. Use /play or /join in Discord.');
+      this.joinVoice();
+    }
+    return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy);
+  }
+
+  #queueUp(addedTracks, requestedBy) {
+    for (const track of addedTracks) this.#add(track);
 
     if (this.activeSource === 'SPOTIFY_CONNECT' && !this.isPlaying && this.handoverPolicy !== 'strict_lock') {
       // Spotify is paused: nothing to interrupt, so the queue starts.
@@ -532,14 +592,72 @@ export class AudioEngine {
     return { ok: true };
   }
 
-  moveInQueue(trackId, direction) {
+  /** Moves a song to a 0-based place in the queue (dragged there in the Web UI). */
+  moveInQueue(trackId, to) {
     const idx = this.queue.findIndex((t) => t.id === trackId);
-    if (idx === -1) return { ok: false };
-    const target = direction === 'up' ? idx - 1 : idx + 1;
-    if (target < 0 || target >= this.queue.length) return { ok: false };
-    [this.queue[idx], this.queue[target]] = [this.queue[target], this.queue[idx]];
+    if (idx === -1 || !Number.isInteger(to)) return { ok: false };
+    const [track] = this.queue.splice(idx, 1);
+    this.queue.splice(Math.max(0, Math.min(this.queue.length, to)), 0, track);
     this.#broadcast();
     return { ok: true };
+  }
+
+  setFairQueue(on, actor = 'Web UI') {
+    this.fairQueue = Boolean(on);
+    this.eventBus.log('engine', `Taking turns ${this.fairQueue ? 'on' : 'off'} (${actor}).`, 'info');
+    this.#broadcast();
+    return { ok: true, fairQueue: this.fairQueue };
+  }
+
+  setAutoplay(on, actor = 'Web UI') {
+    this.autoplay = Boolean(on);
+    if (!this.autoplay) this.queue = this.queue.filter((t) => t.requestedBy !== AUTOPLAY);
+    this.eventBus.log('engine', `Autoplay ${this.autoplay ? 'on' : 'off'} (${actor}).`, 'info');
+    this.#broadcast();
+    return { ok: true, autoplay: this.autoplay };
+  }
+
+  /** A song people asked for: before autoplay's picks, and in turn when the queue is fair. */
+  #add(track) {
+    const asked = this.queue.findIndex((t) => t.requestedBy === AUTOPLAY);
+    const people = asked === -1 ? this.queue : this.queue.slice(0, asked);
+    const index = this.fairQueue ? fairIndex(people, track.requestedBy, this.currentTrack) : people.length;
+    this.queue.splice(index, 0, track);
+  }
+
+  /**
+   * Autoplay: once the last song people asked for plays, find one related to it, so it
+   * shows as up next and preloads like any other. Picks are never songs played lately.
+   */
+  #autofill() {
+    const seed = this.currentTrack;
+    if (!this.autoplay || this.activeSource !== 'QUEUE' || !seed || this.queue.length || !this.ytDlp.related) return;
+    if (this.#fillingFor === seed.id) return;
+    this.#fillingFor = seed.id;
+    const recent = [...this.history.slice(-30), seed];
+    const played = new Set(recent.flatMap(songKeys));
+    // Another upload, a cover or a remix of a recent song is the same song here.
+    const names = recent.map((t) => plain(cleanTrack(t).title)).filter((n) => n.length >= 4);
+    const artist = plain(cleanTrack(seed).artist);
+    this.ytDlp
+      .related(seed)
+      .then((tracks) => {
+        const fresh = tracks.filter((t) => {
+          const full = ` ${plain(`${t.title} ${t.artist}`)} `;
+          return !songKeys(t).some((k) => played.has(k)) && !names.some((n) => full.includes(` ${n} `));
+        });
+        // Another artist when there is one, so the radio wanders a little.
+        const pick = fresh.find((t) => !artist || !` ${plain(`${t.title} ${t.artist}`)} `.includes(` ${artist} `)) ?? fresh[0];
+        if (!pick || !this.autoplay || this.queue.length) return;
+        const stillHere = this.currentTrack?.id === seed.id;
+        const justEnded = !this.currentTrack && this.history.at(-1)?.id === seed.id && this.voiceChannel.connected;
+        if (!stillHere && !justEnded) return;
+        this.queue.push({ ...pick, requestedBy: AUTOPLAY, origin: 'autoplay' });
+        this.eventBus.log('engine', `Autoplay picked "${pick.title}".`, 'info');
+        if (justEnded) this.#startNextQueueTrack(); // the last song was skipped before the pick came in
+        this.#broadcast();
+      })
+      .catch((err) => this.eventBus.log('engine', `Autoplay found nothing: ${err.message}`, 'warn'));
   }
 
   /** A queue track played to its end: repeat it, or move on (keeping it for queue repeat). */
@@ -620,22 +738,29 @@ export class AudioEngine {
 
   #startTicker() {
     this.timer = setInterval(() => {
-      let dirty = false;
+      let dirty = false; // something changed besides the clock: everyone gets the whole state
+      const playing = this.currentTrack?.id;
 
-      if (this.isPlaying && this.currentTrack && this.output.isAudible()) {
-        this.currentTrack.elapsed += 1;
-        dirty = true;
-        if (this.output.live) {
-          // The stream or the Spotify device reports the end; the clock only displays.
-          this.currentTrack.elapsed = Math.min(this.currentTrack.elapsed, this.currentTrack.duration);
-          // Keep the next track ready (the output skips the work when it already is).
-          // Null when the queue emptied (/clear, /remove): the output drops what it preloaded.
-          if (this.activeSource === 'QUEUE') this.output.preload(this.queue[0] ?? null);
-        } else if (this.currentTrack.elapsed >= this.currentTrack.duration) {
-          if (this.activeSource === 'SPOTIFY_CONNECT') this.connect.next();
-          else this.#trackEnded();
+      if (this.isPlaying && this.currentTrack) {
+        // Keep the next track ready (the output skips the work when it already is).
+        // Null when the queue emptied (/clear, /remove): the output drops what it preloaded.
+        if (this.output.live && this.activeSource === 'QUEUE') this.output.preload(this.queue[0] ?? null);
+        if (this.output.position && this.activeSource === 'QUEUE') {
+          this.#syncClock(); // the output knows exactly how much of the song was played
+        } else if (this.output.isAudible()) {
+          this.currentTrack.elapsed += 1;
+          if (this.output.live) {
+            // The Spotify device reports the end; the clock only displays.
+            this.currentTrack.elapsed = Math.min(this.currentTrack.elapsed, this.currentTrack.duration);
+          } else if (this.currentTrack.elapsed >= this.currentTrack.duration) {
+            if (this.activeSource === 'SPOTIFY_CONNECT') this.connect.next();
+            else this.#trackEnded();
+          }
         }
       }
+      if (this.currentTrack?.id !== playing) dirty = true;
+
+      this.#autofill();
 
       if (this.autoDisconnectCountdown !== null) {
         this.autoDisconnectCountdown -= 1;
@@ -645,14 +770,16 @@ export class AudioEngine {
         }
       }
 
-      if (dirty) {
-        this.#broadcast();
-      }
+      if (dirty) this.#broadcast();
+      // Only the clock moved: a small tick instead of the whole state (with its queue).
+      else if (this.currentTrack && this.isPlaying) this.eventBus.emit('tick', { id: this.currentTrack.id, elapsed: this.currentTrack.elapsed, isPlaying: this.isPlaying });
     }, 1000);
     this.timer.unref?.();
   }
 
   #broadcast() {
+    // Every change may change what plays next: keep it downloading (a no-op when it already is).
+    if (this.output.live && this.activeSource === 'QUEUE' && this.currentTrack) this.output.preload(this.queue[0] ?? null);
     this.eventBus.emit('state', this.getState());
   }
 }

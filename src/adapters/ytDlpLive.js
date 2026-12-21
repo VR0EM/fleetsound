@@ -144,6 +144,12 @@ export class YtDlpLive {
     return this.#track({ title, artist, duration, thumbnail, sourceUrl: targetFor(query) }, requestedBy, 'spotify_matched', 'best audio');
   }
 
+  /** A saved song (a favourite) as a track again: looked up only when it plays. */
+  savedTrack({ title, artist, duration, thumbnail, sourceUrl }, requestedBy) {
+    const target = sourceUrl || targetFor(`${artist} ${title}`);
+    return this.#track({ title, artist, duration, thumbnail, sourceUrl: target }, requestedBy, 'favorite', 'best audio');
+  }
+
   /** A YouTube playlist as tracks, without resolving each video up front. */
   async #resolvePlaylist(url, requestedBy, origin) {
     // A flat listing (entries only, filtered below), so no per-video filter or download limit.
@@ -169,6 +175,42 @@ export class YtDlpLive {
     if (!tracks.length) throw new UserError('That playlist has no playable videos.');
     this.eventBus.log('yt-dlp', `Playlist "${info.title}": ${tracks.length} videos for ${requestedBy}.`, 'info');
     return tracks;
+  }
+
+  /**
+   * Songs related to `seed`, for autoplay: YouTube's own mix for its video (found by name
+   * first when the song came from Spotify). A mix listing takes about 2 s.
+   */
+  async related(seed) {
+    let id = seed.sourceUrl?.match(/[?&]v=([\w-]{11})/)?.[1];
+    if (!id) id = (await this.resolveQuery(`${seed.artist} ${seed.title}`, 'Autoplay')).sourceUrl?.match(/[?&]v=([\w-]{11})/)?.[1];
+    if (!id) return [];
+    // Without --no-playlist: a watch link with a mix list is the mix.
+    const { stdout } = await run(
+      this.binary,
+      [
+        '--no-warnings', '--flat-playlist', '--playlist-end', '12', '--dump-single-json',
+        ...(this.#hasCookies() ? ['--cookies', this.cookiesPath] : []),
+        '--', `https://www.youtube.com/watch?v=${id}&list=RD${id}`,
+      ],
+      { timeout: 45_000, maxBuffer: 8 * 1024 * 1024 }
+    );
+    return (parseJson(stdout).entries ?? [])
+      .filter((e) => e.id && e.id !== id && e.duration && e.duration <= MAX_TRACK_SECONDS && !e.live_status?.includes('live'))
+      .map((e) =>
+        this.#track(
+          {
+            title: e.title,
+            artist: e.channel || e.uploader || 'YouTube',
+            duration: Math.round(e.duration),
+            thumbnail: e.thumbnails?.at(-1)?.url,
+            sourceUrl: `https://www.youtube.com/watch?v=${e.id}`,
+          },
+          'Autoplay',
+          'autoplay',
+          'best audio'
+        )
+      );
   }
 
   /** One track for a search or video link, or an array of tracks for a playlist link. */

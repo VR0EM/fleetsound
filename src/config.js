@@ -28,6 +28,7 @@ export function loadConfig(env = process.env) {
     statePath: env.STATE_PATH || '/data/fleetsound.json',
     // The soundboard's sounds (production only).
     soundsDir: env.SOUNDS_DIR || '/data/sounds',
+    lyrics: env.LYRICS !== 'off',
   };
 }
 

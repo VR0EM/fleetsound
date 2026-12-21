@@ -13,9 +13,13 @@ export const COMMAND_HELP = [
   ['/remove <number> · /clear', 'Remove one song, or all'],
   ['/volume <0-100>', 'Show or set the volume'],
   ['/stop', 'Stop (the queue stays)'],
+  ['/autoplay', 'Keep playing related songs when the queue runs out (on/off)'],
+  ['/turns', 'Take turns: everyone\'s first song before anyone\'s second (on/off)'],
   ['/join · /leave', 'Bring FleetSound in, or send it away'],
   ['/sound <name>', 'Play a soundboard sound over the music'],
   ['/soundboard', 'Post the soundboard as buttons'],
+  ['/intro [sound|off]', 'The sound that plays when you join voice'],
+  ['/like · /favorites', 'Save the song that plays, or queue your favourites'],
   ['/recap', 'The last seven days in music'],
 ];
 
@@ -62,8 +66,9 @@ const trackLink = (t) =>
  * a neutral description the live gateway renders as a Discord embed.
  */
 export class DiscordAdapter {
-  constructor({ engine, eventBus, diary = null, soundboard = null }) {
+  constructor({ engine, eventBus, diary = null, soundboard = null, profiles = null }) {
     this.engine = engine;
+    this.profiles = profiles;
     this.eventBus = eventBus;
     this.diary = diary;
     this.soundboard = soundboard;
@@ -268,6 +273,16 @@ export class DiscordAdapter {
         return { reply: res.removed ? `Cleared ${res.removed} songs from the queue.` : 'The queue was already empty.' };
       }
 
+      case '/autoplay': {
+        const res = engine.setAutoplay(!engine.autoplay, user);
+        return { reply: res.autoplay ? 'Autoplay on: when the queue runs out, related songs follow.' : 'Autoplay off.' };
+      }
+
+      case '/turns': {
+        const res = engine.setFairQueue(!engine.fairQueue, user);
+        return { reply: res.fairQueue ? "Taking turns: everyone's first song plays before anyone's second." : 'Taking turns off: songs play in the order they were added.' };
+      }
+
       case '/nowplaying':
       case '/np': {
         const state = engine.getState();
@@ -315,6 +330,35 @@ export class DiscordAdapter {
         if (!arg) return { ok: false, reply: `Usage: /sound <name>. Sounds: ${this.soundboard.list().join(', ') || 'none yet (add them in the Web UI)'}.` };
         const res = this.soundboard.play(arg, user);
         return { reply: `${user} played "${res.name}".` };
+      }
+
+      case '/intro': {
+        if (!this.soundboard || !this.profiles) return { ok: false, reply: 'There is no soundboard here.' };
+        if (!arg) {
+          const intro = this.profiles.intro(user);
+          return { reply: intro ? `Your intro is "${intro}". /intro off removes it.` : 'You have no intro yet: /intro <sound> picks one.' };
+        }
+        const res = this.soundboard.setIntro(arg.toLowerCase() === 'off' ? null : arg, user);
+        return { reply: res.intro ? `"${res.intro}" plays when you join voice.` : 'Your intro is off.' };
+      }
+
+      case '/like': {
+        if (!this.profiles) return { ok: false, reply: 'Favourites are not available here.' };
+        const res = this.profiles.toggleFavorite(user, engine.currentTrack);
+        return { reply: res.liked ? `Saved "${res.title}" to your favourites. /favorites plays them.` : `Removed "${res.title}" from your favourites.` };
+      }
+
+      case '/favorites':
+      case '/favourites': {
+        const saved = this.profiles?.favorites(user) ?? [];
+        if (!saved.length) return { ok: false, reply: 'No favourites yet: /like saves the song that plays.' };
+        // Shuffled, and at most 50 at a time.
+        const picked = saved.sort(() => Math.random() - 0.5).slice(0, 50);
+        const res = engine.enqueueSaved(picked, user);
+        return {
+          reply: `Queued ${res.added.length} of ${user}'s favourites.`,
+          card: { title: `${user}'s favourites`, description: `${res.added.length} songs, shuffled${saved.length > 50 ? ` (50 of ${saved.length})` : ''}.` },
+        };
       }
 
       case '/soundboard': {

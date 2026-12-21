@@ -36,7 +36,7 @@ export function keepState(source, eventBus, path, { delayMs = 5000 } = {}) {
   }
 
   const unsubscribe = eventBus.subscribe((event) => {
-    if (event === 'state' && !timer) timer = setTimeout(save, delayMs);
+    if ((event === 'state' || event === 'profiles') && !timer) timer = setTimeout(save, delayMs);
   });
 
   return {

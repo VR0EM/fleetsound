@@ -229,11 +229,31 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-ok);
+/* In voice: a speaker with waves. Out of voice: the speaker crossed out, and dimmed. */
+.status-icon {
+  flex: none;
+  color: var(--ink);
+}
+
+.status-off,
+.status-pill.offline .status-waves {
+  display: none;
+}
+
+.status-pill.offline .status-off {
+  display: inline;
+}
+
+.status-pill.offline {
+  color: var(--ink-tertiary);
+}
+
+.status-pill.offline .status-icon {
+  color: var(--ink-tertiary);
+}
+
+.status-count {
+  color: var(--ink-tertiary);
 }
 
 .topbar-divider {
@@ -305,9 +325,6 @@ input:focus-visible {
     max-width: 340px;
     margin: 0 auto;
   }
-  .shortcut-hint {
-    display: none;
-  }
 }
 
 /* Left Column: Sculptural Player */
@@ -362,6 +379,59 @@ input:focus-visible {
     radial-gradient(90% 40% at 100% 110%, var(--stage-sheen), transparent 70%);
   opacity: calc(0.55 + var(--energy, 0) * 0.45);
   transition: opacity 0.25s ease-out;
+}
+
+/* Lyrics take the waveform's place: the lit line in full ink, the rest faded. */
+.stage.show-lyrics .waveform {
+  display: none;
+}
+
+.lyrics {
+  flex: 1;
+  min-height: 0;
+  margin: 14px -24px;
+  padding: 30% 24px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+  mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+}
+
+.lyrics::-webkit-scrollbar {
+  display: none;
+}
+
+.lyrics p {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--stage-wave-idle);
+  cursor: pointer;
+  transition: color 0.3s ease;
+}
+
+.lyrics p:empty {
+  height: 6px;
+}
+
+.lyrics p:hover {
+  color: var(--stage-muted);
+}
+
+.lyrics p.lit {
+  color: var(--stage-ink);
+}
+
+.lyrics .lyrics-note {
+  color: var(--stage-muted);
+  font-weight: 500;
+  cursor: default;
+}
+
+#lyricsBtn[aria-pressed="true"] {
+  color: var(--ink);
 }
 
 .stage-meta-top,
@@ -632,12 +702,6 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.shortcut-hint {
-  font-size: 0.72rem;
-  color: var(--ink-tertiary);
-  letter-spacing: 0.01em;
-}
-
 /* Right Column: Tabs & Workspace */
 .panel-column {
   display: flex;
@@ -659,6 +723,13 @@ input:focus-visible {
   gap: 28px;
   border-bottom: 1px solid var(--hairline);
   margin-bottom: 24px;
+}
+
+/* Four tabs fit a phone only a little closer together. */
+@media (max-width: 480px) {
+  .tabs {
+    gap: 16px;
+  }
 }
 
 .tab {
@@ -773,24 +844,114 @@ input:focus-visible {
   flex-direction: column;
 }
 
+.queue-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 6px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+}
+
+.queue-heading:first-child {
+  padding-top: 0;
+}
+
+.queue-sum {
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.queue-clear {
+  border: none;
+  background: transparent;
+  color: var(--ink-tertiary);
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.queue-clear:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
 .queue-item {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  grid-template-columns: 40px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 14px;
-  padding: 13px 6px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 8px 6px;
+  border-radius: 12px;
   transition: background-color 0.15s ease;
 }
 
-.queue-item:last-child {
-  border-bottom: none;
+.queue-item:hover {
+  background: var(--surface-hover);
 }
 
-.queue-index {
-  font-size: 0.78rem;
-  color: var(--ink-tertiary);
-  font-variant-numeric: tabular-nums;
+.queue-item.past .queue-cover,
+.queue-item.past .queue-main {
+  opacity: 0.5;
+}
+
+.queue-item.now {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+}
+
+.queue-cover {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+/* Three bars that move while the song plays, and rest when it is paused. */
+.queue-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  margin-right: 8px;
+}
+
+.queue-eq i {
+  width: 3px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--ink-secondary);
+}
+
+.queue-item.playing .queue-eq i {
+  animation: queue-eq 0.9s ease-in-out infinite alternate;
+}
+
+.queue-item.playing .queue-eq i:nth-child(2) {
+  animation-delay: -0.3s;
+}
+
+.queue-item.playing .queue-eq i:nth-child(3) {
+  animation-delay: -0.6s;
+}
+
+@keyframes queue-eq {
+  from { height: 3px; }
+  to { height: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-item.playing .queue-eq i {
+    animation: none;
+    height: 10px;
+  }
 }
 
 .queue-main {
@@ -852,6 +1013,8 @@ input:focus-visible {
 }
 
 .queue-empty {
+  flex: 1;
+  justify-content: center;
   padding: 44px 12px;
   text-align: center;
   display: flex;
@@ -861,7 +1024,19 @@ input:focus-visible {
 }
 
 .queue-empty-title {
-  font-size: 0.88rem;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.queue-empty-hint {
+  margin-top: -8px;
+  font-size: 0.8rem;
+  color: var(--ink-tertiary);
+}
+
+.queue-empty-hint code {
+  font-family: inherit;
   color: var(--ink-secondary);
 }
 
@@ -1340,9 +1515,89 @@ a:focus-visible,
   color: var(--ink-secondary);
 }
 
+/* A song is dragged by its grip; on touch the grip doesn't scroll the list. */
+.queue-grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.queue-item.dragging {
+  background: var(--surface-hover);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.5);
+  position: relative;
+  z-index: 1;
+}
+
+.queue-item.dragging .queue-grip {
+  cursor: grabbing;
+}
+
+.queue-item.dragging .queue-actions,
+.queue-item.dragging .queue-grip {
+  opacity: 1;
+}
+
+.queue-modes {
+  display: flex;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-tertiary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.mode-btn:hover {
+  color: var(--ink);
+}
+
+.mode-btn[aria-pressed="true"] {
+  color: var(--btn-solid-ink);
+  background: var(--btn-solid-bg);
+  border-color: var(--btn-solid-bg);
+}
+
 .sound-footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 12px;
+}
+
+.intro-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-size: 0.8rem;
+  color: var(--ink-tertiary);
+}
+
+.intro-pick select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-hover);
+  color: var(--ink);
+  font: inherit;
+}
+
+#likeBtn[aria-pressed="true"] svg {
+  fill: currentColor;
 }
 
 #view-sounds.dragging .sound-grid {

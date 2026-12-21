@@ -34,7 +34,11 @@ const EDGES = (() => {
   return edges;
 })();
 
-/** In-place iterative radix-2 FFT. */
+// The FFT's twiddle factors, computed once (the meter runs about 23 times a second).
+const COS = Float64Array.from({ length: FFT_SIZE / 2 }, (_, k) => Math.cos((-2 * Math.PI * k) / FFT_SIZE));
+const SIN = Float64Array.from({ length: FFT_SIZE / 2 }, (_, k) => Math.sin((-2 * Math.PI * k) / FFT_SIZE));
+
+/** In-place iterative radix-2 FFT of FFT_SIZE points. */
 function fft(re, im) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i += 1) {
@@ -47,11 +51,11 @@ function fft(re, im) {
     }
   }
   for (let size = 2; size <= n; size <<= 1) {
-    const step = (-2 * Math.PI) / size;
+    const stride = n / size;
     for (let start = 0; start < n; start += size) {
       for (let k = 0; k < size / 2; k += 1) {
-        const cos = Math.cos(step * k);
-        const sin = Math.sin(step * k);
+        const cos = COS[k * stride];
+        const sin = SIN[k * stride];
         const a = start + k;
         const b = a + size / 2;
         const tr = re[b] * cos - im[b] * sin;
@@ -66,9 +70,11 @@ function fft(re, im) {
 }
 
 /** Band levels 0–100 for FFT_SIZE mono samples in [-1, 1]. */
+const re = new Float64Array(FFT_SIZE);
+const im = new Float64Array(FFT_SIZE);
+
 export function bandLevels(samples) {
-  const re = new Float64Array(FFT_SIZE);
-  const im = new Float64Array(FFT_SIZE);
+  im.fill(0);
   for (let i = 0; i < FFT_SIZE; i += 1) re[i] = samples[i] * WINDOW[i];
   fft(re, im);
   const fullScale = (FFT_SIZE / 4) ** 2; // a full-scale sine through a Hann window
@@ -85,14 +91,28 @@ export class Meter extends Transform {
   #filled = 0;
   #rest = Buffer.alloc(0); // half a frame left over between chunks
 
-  /** onAudio, if given, also gets every chunk as it passes (the browser listen stream). */
-  constructor(onLevels, onAudio = null) {
+  /**
+   * onAudio, if given, also gets every chunk as it passes (the browser listen stream).
+   * wanted() says whether anyone looks at the bars: with no Web UI open, no FFT runs.
+   */
+  constructor(onLevels, onAudio = null, wanted = () => true) {
     super({ highWaterMark: 3840 }); // 20 ms: keeps the bars, sounds and pauses close to what is heard
     this.onLevels = onLevels;
     this.onAudio = onAudio;
+    this.wanted = wanted;
   }
 
   _transform(chunk, _encoding, done) {
+    if (this.wanted()) this.#measure(chunk);
+    try {
+      this.onAudio?.(chunk);
+    } catch {
+      // nor the listen stream
+    }
+    done(null, chunk);
+  }
+
+  #measure(chunk) {
     const data = this.#rest.length ? Buffer.concat([this.#rest, chunk]) : chunk;
     const frames = Math.floor(data.length / 4);
     for (let f = 0; f < frames; f += 1) {
@@ -107,11 +127,5 @@ export class Meter extends Transform {
       }
     }
     this.#rest = data.subarray(frames * 4);
-    try {
-      this.onAudio?.(chunk);
-    } catch {
-      // nor the listen stream
-    }
-    done(null, chunk);
   }
 }

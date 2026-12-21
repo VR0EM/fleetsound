@@ -37,6 +37,8 @@ export const COMMANDS = [
     .setDescription('Show or set the volume')
     .addIntegerOption((o) => o.setName('level').setDescription('0–100').setMinValue(0).setMaxValue(100)),
   new SlashCommandBuilder().setName('stop').setDescription('Stop playback (the queue stays)'),
+  new SlashCommandBuilder().setName('autoplay').setDescription('Keep playing related songs when the queue runs out (on/off)'),
+  new SlashCommandBuilder().setName('turns').setDescription("Take turns: everyone's first song before anyone's second (on/off)"),
   new SlashCommandBuilder().setName('join').setDescription('Bring FleetSound to your voice channel'),
   new SlashCommandBuilder().setName('leave').setDescription('Disconnect FleetSound from voice'),
   new SlashCommandBuilder()
@@ -44,13 +46,19 @@ export const COMMANDS = [
     .setDescription('Play a soundboard sound over the music')
     .addStringOption((o) => o.setName('name').setDescription('Which sound').setRequired(true).setAutocomplete(true).setMaxLength(32)),
   new SlashCommandBuilder().setName('soundboard').setDescription('Post the soundboard as buttons'),
+  new SlashCommandBuilder()
+    .setName('intro')
+    .setDescription('The sound that plays when you join voice')
+    .addStringOption((o) => o.setName('sound').setDescription('A soundboard sound, or "off"').setAutocomplete(true).setMaxLength(32)),
+  new SlashCommandBuilder().setName('like').setDescription('Save the song that plays to your favourites (again to remove it)'),
+  new SlashCommandBuilder().setName('favorites').setDescription('Queue your favourite songs, shuffled'),
   new SlashCommandBuilder().setName('recap').setDescription('The last seven days in music'),
   new SlashCommandBuilder().setName('help').setDescription('List the commands'),
 ].map((command) => command.toJSON());
 
-const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', 'help']);
+const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', 'help', 'autoplay', 'turns', 'intro', 'like']);
 // Commands whose answer only matters to whoever used them: no message in the channel.
-const QUIET = new Set(['sound']);
+const QUIET = new Set(['sound', 'intro', 'like']);
 const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
 const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
 
@@ -175,7 +183,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       if (panel.channel) {
         // A new song: post the panel again so it sits at the bottom of the channel, as a
         // silent message (like @silent) so every song change doesn't notify everyone.
-        await panel.message?.delete().catch(() => {});
+        // The old one goes meanwhile, not first.
+        panel.message?.delete().catch(() => {});
         panel.message = await panel.channel.send({ ...payload, flags: MessageFlags.SuppressNotifications });
         panel.trackId = state.currentTrack.id;
       }
@@ -190,7 +199,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   }
 
   eventBus.subscribe((event, state) => {
-    if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 800);
+    if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 250);
     if (event === 'recap') postRecap(state);
   });
 
@@ -258,6 +267,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       remove: () => interaction.options.getInteger('number', true),
       volume: () => interaction.options.getInteger('level') ?? '',
       sound: () => interaction.options.getString('name', true),
+      intro: () => interaction.options.getString('sound') ?? '',
     }[name];
     return `/${name} ${option ? option() : ''}`.trim();
   }
@@ -294,10 +304,10 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     }
   });
 
-  /** /sound suggests the soundboard's sounds as you type. */
+  /** /sound and /intro suggest the soundboard's sounds as you type. */
   async function onAutocomplete(interaction) {
     const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
-    const names = discord.soundboard?.list() ?? [];
+    const names = [...(interaction.commandName === 'intro' ? ['off'] : []), ...(discord.soundboard?.list() ?? [])];
     const matches = names.filter((n) => n.includes(typed)).slice(0, 25);
     await interaction.respond(matches.map((name) => ({ name, value: name })));
   }
@@ -313,11 +323,12 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     if (refusal) return ephemeral(refusal);
 
     panel.channel = interaction.channel;
-    await interaction.deferReply(QUIET.has(name) ? { flags: MessageFlags.Ephemeral } : {});
+    // Acknowledged to Discord while the command already runs, not before it (a round trip saved).
+    const deferring = interaction.deferReply(QUIET.has(name) ? { flags: MessageFlags.Ephemeral } : {});
     try {
       // Joining (1–2 s) and looking up the song (about 3 s) run side by side.
       let joining = null;
-      if (['play', 'join', 'sound'].includes(name) && output.connectedChannelId !== memberChannel.id) {
+      if (['play', 'join', 'sound', 'favorites'].includes(name) && output.connectedChannelId !== memberChannel.id) {
         joining = output.connect(memberChannel).then(syncListeners, (err) => {
           engine.leaveVoice('Could not join');
           throw err;
@@ -328,6 +339,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       const [res] = await Promise.all([
         name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction)),
         joining,
+        deferring,
       ]);
 
       if (!res.ok) {
@@ -344,6 +356,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       await interaction.editReply({ embeds: [toEmbed(res.card ?? { description: res.reply })], components, allowedMentions: NO_MENTIONS });
     } catch (err) {
       eventBus.log('discord', `/${name} failed: ${err.message}`, 'error');
+      await deferring.catch(() => {}); // a reply can only be edited once it was deferred
       await interaction.editReply({ embeds: [toEmbed({ description: `Something went wrong: ${err.message}` }, { error: true })], allowedMentions: NO_MENTIONS }).catch(() => {});
     }
   }

@@ -40,7 +40,9 @@ const BYTES_PER_SECOND = 48000 * 2 * 2;
 // A queue track is read up to 10 s ahead (rides out network hiccups) and only starts
 // once 1 s is buffered (no stutter while yt-dlp and ffmpeg warm up).
 const BUFFER_BYTES = 10 * BYTES_PER_SECOND;
-const START_BYTES = 1 * BYTES_PER_SECOND;
+const START_BYTES = BYTES_PER_SECOND / 2; // half a second ahead: rides out a slow start
+// Mixed audio still on its way to Discord: the encoder's small buffers (withSmallBuffers).
+const HEARD_AFTER_S = 0.14;
 // Long enough for yt-dlp's three tries when YouTube refuses (about 3.5 s each).
 const START_TIMEOUT_MS = 30_000;
 
@@ -58,7 +60,8 @@ export function bufferReady(stream, bytes = START_BYTES, timeoutMs = START_TIMEO
         resolve();
       }
     };
-    const timer = setInterval(check, 50);
+    // A paused stream announces new data only once, so look often (only while buffering).
+    const timer = setInterval(check, 10);
     stream.on('end', check);
     stream.on('finish', check); // the writing side ended: no more audio is coming
     signal?.addEventListener('abort', check);
@@ -112,6 +115,7 @@ export class VoiceOutput {
   #processes = []; // the ffmpeg of the current music
   #spotify = null; // the Connect device whose audio is routed, if any
   #current = null; // { id, download } of the queue track playing now (reused to seek)
+  #heard = null; // { id, offset } of the queue track the mixer is playing: for position()
   #preloaded = null; // { id, download } of the next queue track, already downloading
   #ticket = 0; // the newest play()/stop() wins when calls overlap
   #volume = 100;
@@ -119,6 +123,8 @@ export class VoiceOutput {
   #pending = null; // AbortController of a play() still buffering
   #onEnd = () => {};
   #onDisconnect = () => {};
+
+  levelsWanted = () => true; // the app says whether any Web UI is open to show them
 
   constructor({ ytDlp, eventBus, ffmpegPath = 'ffmpeg' }) {
     this.ytDlp = ytDlp;
@@ -139,7 +145,11 @@ export class VoiceOutput {
     const mixer = new Mixer();
     mixer.setVolume(this.#volume);
     // The meter reads along at playback pace, for the Web UI's live bars and listen stream.
-    const meter = new Meter((levels) => this.eventBus.emit('levels', levels), (pcm) => this.broadcast.write(pcm));
+    const meter = new Meter(
+      (levels) => this.eventBus.emit('levels', levels),
+      (pcm) => this.broadcast.write(pcm),
+      () => this.levelsWanted()
+    );
     const resource = withSmallBuffers(() => createAudioResource(mixer.pipe(quiet(meter)), { inputType: StreamType.Raw }));
     setOpusBitrate(resource, this.#bitrate);
     this.#mixer = mixer;
@@ -292,9 +302,10 @@ export class VoiceOutput {
     const ticket = ++this.#ticket;
     const pending = new AbortController();
     this.#pending = pending;
-    // From here on the outgoing music's end is no longer "the track ended": it may run out
-    // while the new one buffers (a seek near the end), and must not skip the new one.
-    this.#mixer.ignoreMusicEnd();
+    // A skip or seek is heard at once: the outgoing music stops now, not once the new one
+    // has buffered (and its end is then no longer "the track ended").
+    this.#mixer.clearMusic();
+    this.#heard = null;
 
     const download = this.#downloadFor(track);
     const ffmpeg = this.#ffmpeg({ offset });
@@ -323,6 +334,7 @@ export class VoiceOutput {
     this.#current = { id: track.id, download };
     this.#release(previous);
     this.#start(processes, audio);
+    this.#heard = { id: track.id, offset };
   }
 
   // Spotify gets no read-ahead buffer: go-librespot is paced by this reader, so buffered
@@ -335,6 +347,7 @@ export class VoiceOutput {
     this.#spotify?.detachAudio();
     this.setVolume(volume);
     const ffmpeg = this.#ffmpeg({ pcm: PCM });
+    this.#heard = null;
     this.#spotify = connect;
     connect.attachAudio(ffmpeg.stdin);
     this.#start([ffmpeg], quiet(ffmpeg.stdout), { live: true });
@@ -374,7 +387,18 @@ export class VoiceOutput {
     for (const download of downloads) download?.kill();
   }
 
+  /**
+   * Where `trackId` is, as heard: its start offset plus what the mixer played of it, less
+   * what still waits behind the mixer. Null until its audio started (it may still buffer,
+   * while the previous song plays on).
+   */
+  position(trackId) {
+    if (this.#heard?.id !== trackId) return null;
+    return Math.max(0, this.#heard.offset + this.#mixer.musicSeconds - HEARD_AFTER_S);
+  }
+
   stop() {
+    this.#heard = null;
     this.#abortPending();
     this.#ticket += 1;
     this.#dropDownloads();

@@ -41,6 +41,9 @@ describe('HTTP API', () => {
 
     const cmd = await ctx.post('/api/discord/command', { user: 'Sam', command: '/pause' }).then((r) => r.json());
     assert.equal(cmd.reply, 'Paused by Sam.');
+
+    assert.equal((await ctx.post('/api/queue/clear', {}).then((r) => r.json())).ok, true);
+    assert.deepEqual((await fetch(`${ctx.base}/api/state`).then((r) => r.json())).engine.queue, []);
   });
 
   it('answers bad input with 400 and a clear message', async () => {
@@ -49,7 +52,8 @@ describe('HTTP API', () => {
       ['/api/queue/add', '{"query":""}'],
       ['/api/queue/add', '{"query":"lofi","user":123}'],
       ['/api/queue/add', '{not json'],
-      ['/api/queue/move', '{"id":"x","direction":"sideways"}'],
+      ['/api/queue/move', '{"id":"x","to":"top"}'],
+      ['/api/settings/autoplay', '{"on":"yes"}'],
       ['/api/player/control', '{"action":"volume","value":"loud"}'],
       ['/api/player/control', '{"action":"explode"}'],
       ['/api/settings/policy', '{"policy":"anarchy"}'],

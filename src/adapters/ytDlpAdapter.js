@@ -113,6 +113,35 @@ export class YtDlpAdapter {
     return track;
   }
 
+  /** A saved song (a favourite) as a track again. */
+  savedTrack({ title, artist, duration, thumbnail, sourceUrl }, requestedBy) {
+    return {
+      id: crypto.randomUUID().slice(0, 8),
+      title, artist, duration, thumbnail, sourceUrl,
+      elapsed: 0,
+      requestedBy,
+      origin: 'favorite',
+      streamInfo: { engine: 'yt-dlp + ffmpeg', bitrate: '256kbps Opus (YT Premium)', adFree: true, usedCookies: true },
+    };
+  }
+
+  /** Songs "related" to `seed`: the rest of the made-up catalog, in a random order. */
+  async related(seed) {
+    return SAMPLE_CATALOG.filter((item) => item.title !== seed.title)
+      .sort(() => Math.random() - 0.5)
+      .map((item) => ({
+        id: crypto.randomUUID().slice(0, 8),
+        title: item.title,
+        artist: item.artist,
+        duration: item.duration,
+        thumbnail: `/covers/${item.cover}.svg`,
+        elapsed: 0,
+        requestedBy: 'Autoplay',
+        origin: 'autoplay',
+        streamInfo: { engine: 'yt-dlp + ffmpeg', bitrate: '256kbps Opus (YT Premium)', adFree: true, usedCookies: true },
+      }));
+  }
+
   #formatTitle(input) {
     return input
       .replace(/^https?:\/\//, '')

@@ -13,6 +13,8 @@ import { createAuth } from './auth.js';
 import { keepState, loadState } from './store.js';
 import { Diary } from './recap.js';
 import { MAX_UPLOAD_BYTES, SimSoundLibrary, SoundLibrary, Soundboard } from './sounds.js';
+import { Profiles } from './profiles.js';
+import { Lyrics, SimLyrics } from './lyrics.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -62,6 +64,11 @@ function number(value, field) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new UserError(`"${field}" must be a number.`);
   }
+  return value;
+}
+
+function flag(value, field) {
+  if (typeof value !== 'boolean') throw new UserError(`"${field}" must be true or false.`);
   return value;
 }
 
@@ -156,22 +163,44 @@ export async function createApp(config) {
   const diary = new Diary({ eventBus });
   eventBus.subscribe((event, state) => {
     if (event === 'state') diary.observe(state);
+    if (event === 'tick') diary.heard(state);
   });
   const library = config.mode === 'production' ? new SoundLibrary({ dir: config.soundsDir, eventBus }) : new SimSoundLibrary();
-  const soundboard = new Soundboard({ library, output, engine, eventBus });
-  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard });
+  const profiles = new Profiles({ eventBus });
+  const lyrics = config.mode === 'production' ? new Lyrics({ enabled: config.lyrics, eventBus }) : new SimLyrics();
+  const soundboard = new Soundboard({ library, output, engine, eventBus, profiles });
+  eventBus.subscribe((event, payload) => {
+    if (event === 'arrived') soundboard.playIntro(payload.name);
+  });
+  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard, profiles });
   const auth = createAuth(config);
   let store = null;
   if (config.mode === 'production') {
     const saved = loadState(config.statePath) ?? {};
     diary.restore(saved.plays);
+    profiles.restore(saved.profiles);
     engine.restore(saved);
-    // The queue and settings, plus the diary for /recap.
-    store = keepState({ persistent: () => ({ ...engine.persistent(), plays: diary.persistent() }) }, eventBus, config.statePath);
+    // The queue and settings, the diary for /recap, and everyone's intro and favourites.
+    store = keepState(
+      { persistent: () => ({ ...engine.persistent(), plays: diary.persistent(), profiles: profiles.persistent() }) },
+      eventBus,
+      config.statePath
+    );
   }
   const broadcast = output?.broadcast ?? null;
   const startedAt = Date.now();
   const sseClients = new Set();
+  // Every event goes to every open Web UI, turned into text once for all of them.
+  eventBus.subscribe((event, payload) => {
+    if (!sseClients.size) return;
+    const message = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const { res } of sseClients) {
+      if (res.writableLength > SSE_MAX_BUFFERED_BYTES) res.destroy();
+      else res.write(message);
+    }
+  });
+  // The spectrum is only measured while someone looks at it.
+  if (output) output.levelsWanted = () => sseClients.size > 0;
 
   // Seed two sample tracks in simulation mode so the UI is immediately alive.
   if (config.mode === 'simulation' && config.seedSamples !== false) {
@@ -179,6 +208,12 @@ export async function createApp(config) {
     await engine.enqueue('lofi chill beats', 'Alex', 'discord');
     await engine.enqueue('https://open.spotify.com/track/golden', 'Sam', 'discord');
   }
+
+  const person = (viewer, user) => {
+    if (viewer.name) return viewer.name;
+    if (config.mode === 'production') throw new UserError('Sign in with Discord to keep an intro and favourites.');
+    return userName(user, 'You (Admin)');
+  };
 
   // Simulator controls; in production Discord itself provides these.
   const simOnly = (handler) => (body, viewer) => {
@@ -191,6 +226,7 @@ export async function createApp(config) {
     viewer,
     listen: { available: Boolean(broadcast), listeners: broadcast?.listeners ?? 0 },
     sounds: soundboard.list(),
+    profiles: profiles.summary(),
     engine: engine.getState(),
     discordMessages: discord.getMessages(),
     logs: eventBus.logs,
@@ -205,8 +241,9 @@ export async function createApp(config) {
 
     'POST /api/queue/remove': ({ id }) => engine.removeFromQueue(text(id, 'id')),
 
-    'POST /api/queue/move': ({ id, direction }) =>
-      engine.moveInQueue(text(id, 'id'), oneOf(direction, 'direction', ['up', 'down'])),
+    'POST /api/queue/clear': (_body, viewer) => engine.clearQueue(actor(viewer, undefined, 'Web UI')),
+
+    'POST /api/queue/move': ({ id, to }) => engine.moveInQueue(text(id, 'id'), number(to, 'to')),
 
     'POST /api/player/control': ({ action, value, actor: name }, viewer) => {
       const who = actor(viewer, name, 'Web UI');
@@ -237,7 +274,24 @@ export async function createApp(config) {
 
     'POST /api/sounds/remove': ({ name }, viewer) => soundboard.remove(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI')),
 
+    // Intros and favourites belong to a person: a Discord sign-in (or, in the simulation, who you send as).
+    'POST /api/profile/intro': ({ sound, user }, viewer) =>
+      soundboard.setIntro(sound === null ? null : text(sound, 'sound', { max: 40 }), person(viewer, user)),
+
+    'POST /api/profile/like': ({ user }, viewer) => profiles.toggleFavorite(person(viewer, user), engine.currentTrack),
+
+    'POST /api/profile/favorites': ({ user }, viewer) => {
+      const who = person(viewer, user);
+      const saved = profiles.favorites(who).sort(() => Math.random() - 0.5).slice(0, 50);
+      if (!saved.length) throw new UserError('No favourites yet: the heart saves the song that plays.');
+      return engine.enqueueSaved(saved, who);
+    },
+
     'POST /api/settings/policy': ({ policy }) => engine.setHandoverPolicy(policy),
+
+    'POST /api/settings/fair': ({ on }, viewer) => engine.setFairQueue(flag(on, 'on'), actor(viewer, undefined, 'Web UI')),
+
+    'POST /api/settings/autoplay': ({ on }, viewer) => engine.setAutoplay(flag(on, 'on'), actor(viewer, undefined, 'Web UI')),
 
     'POST /api/settings/cookies': simOnly(({ status, note }) => {
       const updated = ytDlp.setCookieStatus(status, note === undefined ? '' : text(note, 'note'));
@@ -267,17 +321,12 @@ export async function createApp(config) {
     });
     res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot(viewer))}\n\n`);
 
-    const unsubscribe = eventBus.subscribe((event, payload) => {
-      if (res.writableLength > SSE_MAX_BUFFERED_BYTES) return res.destroy();
-      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-    });
     // Comment lines keep reverse proxies from closing an idle stream.
     const heartbeat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
     const client = { res, heartbeat };
     sseClients.add(client);
 
     const cleanup = () => {
-      unsubscribe();
       clearInterval(heartbeat);
       sseClients.delete(client);
     };
@@ -329,6 +378,13 @@ export async function createApp(config) {
       if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/listen') {
         if (!broadcast) return sendJson(res, 404, { ok: false, error: 'Listening along needs the live bot.' });
         return broadcast.attach(req, res);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/lyrics') {
+        const track = engine.currentTrack;
+        const lines = await lyrics.get(track);
+        lyrics.get(engine.queue[0]); // the next song's, ready when it starts (failures are kept quiet)
+        return sendJson(res, 200, { ok: true, trackId: track?.id ?? null, lines });
       }
 
       if (req.method === 'POST' && pathname === '/api/sounds/upload') {

@@ -206,7 +206,8 @@ describe('Live adapter helpers', () => {
   it('registers the documented slash commands', () => {
     assert.deepEqual(COMMANDS.map((c) => c.name), [
       'play', 'skip', 'previous', 'pause', 'resume', 'seek', 'nowplaying', 'queue',
-      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'join', 'leave', 'sound', 'soundboard', 'recap', 'help',
+      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'autoplay', 'turns', 'join', 'leave',
+      'sound', 'soundboard', 'intro', 'like', 'favorites', 'recap', 'help',
     ]);
   });
 
@@ -215,5 +216,28 @@ describe('Live adapter helpers', () => {
     assert.equal(configProblems(loadConfig({ FLEETSOUND_MODE: 'production' })).length, 2);
     const ok = loadConfig({ FLEETSOUND_MODE: 'production', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: '123456789012345678' });
     assert.deepEqual(configProblems(ok), []);
+  });
+});
+
+describe('AudioEngine clock with an output that knows the position', () => {
+  it('shows what was heard, not seconds counted while the next song buffers', async () => {
+    const eventBus = new EventBus();
+    let heard = null;
+    const output = { ...fakeOutput(), position: (id) => (heard && heard.id === id ? heard.at : null) };
+    const engine = new AudioEngine({ eventBus, ytDlp: new YtDlpAdapter(eventBus), spotify: new SpotifyLive(eventBus), output });
+    try {
+      engine.joinVoice('#music');
+      await engine.enqueue('lofi', 'Sam');
+      const ticks = [];
+      eventBus.subscribe((event, payload) => event === 'tick' && ticks.push(payload));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.equal(engine.getState().currentTrack.elapsed, 0, 'still buffering: no time passes');
+      heard = { id: engine.currentTrack.id, at: 12.345 };
+      assert.equal(engine.getState().currentTrack.elapsed, 12.35);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.deepEqual(ticks.at(-1), { id: heard.id, elapsed: 12.35, isPlaying: true });
+    } finally {
+      engine.destroy();
+    }
   });
 });

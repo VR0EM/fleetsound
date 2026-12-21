@@ -89,6 +89,18 @@ The queue (with an interrupted song and its position first), volume, repeat mode
 
 `src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to 15 seconds and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
 
+## The queue: turns and autoplay
+
+Two switches in the engine, saved with the queue. *Take turns* places a new song with `fairIndex()`: rounds are counted per person (the playing song is its requester's first), and the song goes before the first song of a later round than its own. *Autoplay* works from the engine's one-second tick: once the last song people asked for plays, it asks the yt-dlp adapter for songs related to it (`related()`: YouTube's own mix for that video, about 2 s) and queues the first one not played lately, preferring another artist. Being in the queue early, it preloads like any other song. Songs people add go before autoplay's.
+
+## Intros and favourites
+
+`src/profiles.js` keeps, per person (their name in the server), an intro sound and up to 500 favourite songs, in the state file. The engine announces newcomers to the voice channel as `arrived` events (not who is there when FleetSound joins), and the soundboard plays their intro, at most once a minute each. A favourite is saved with its link, title, artist and length, so `/favorites` queues it without a new lookup.
+
+## Lyrics
+
+`src/lyrics.js` asks [LRCLIB](https://lrclib.net) for synced lyrics when a browser opens them: first the exact song (artist, title, length), then a search, taking a result within five seconds of the song's length. YouTube titles are cleaned first ("Artist - Song (Official Video)" becomes the artist and the song). Results are cached per song, and lookups for the same song share one request. The browser lights the line by the song's position, moving between the server's one-second ticks.
+
 ## Not planned, on purpose
 
 - **Several servers per bot.** One bot per server of friends keeps the code and the setup simple.

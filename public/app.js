@@ -1,9 +1,13 @@
 const BAR_COUNT = 44;
 
 let currentUser = 'You (Admin)';
+let viewerName = null; // the signed-in Discord member
+let profiles = {}; // name → { intro, liked: [song keys] }
+let soundNames = [];
 let latestState = null;
 let lastTrackId = null;
 let lastQueueKey = null;
+let dragging = null; // the queue row being dragged: the list is not rebuilt meanwhile
 let lastSpotifyKey = null;
 let lastJamKey = null;
 let draggingVolume = false;
@@ -228,16 +232,29 @@ function renderArtwork(url) {
   layers[ambientIndex ^ 1].classList.remove('on');
 }
 
+/** The clock: the waveform, the progress bar and the times (every tick, not only on changes). */
+function renderProgress(track) {
+  const ratio = track && track.duration ? Math.min(1, track.elapsed / track.duration) : 0;
+  updateWaveformProgress(ratio);
+  const pct = ratio * 100;
+  el('progressFill').style.width = `${pct}%`;
+  el('progressThumb').style.left = `${pct}%`;
+  el('scrubberTrack').setAttribute('aria-valuenow', String(Math.round(pct)));
+  el('scrubberTrack').setAttribute('aria-valuetext', track ? `${formatTime(track.elapsed)} of ${formatTime(track.duration)}` : 'Nothing playing');
+  el('elapsedTime').textContent = track ? formatTime(track.elapsed) : '0:00';
+  el('remainingTime').textContent = track ? `-${formatTime(Math.max(0, track.duration - track.elapsed))}` : '-0:00';
+}
+
 function renderEngine(engine) {
   latestState = engine;
   document.documentElement.dataset.mode = engine.mode;
 
   // Topbar
   const vc = engine.voiceChannel;
-  el('statusDot').style.background = vc.connected ? 'var(--status-ok)' : 'var(--status-warn)';
-  el('voiceStatusText').textContent = vc.connected
-    ? `${vc.name} · ${vc.listeners.length}`
-    : 'Disconnected';
+  el('voiceIndicator').classList.toggle('offline', !vc.connected);
+  el('voiceStatusText').textContent = vc.connected ? vc.name : 'Not in voice';
+  el('voiceStatusCount').textContent = vc.connected ? vc.listeners.length : '';
+  el('voiceIndicator').title = vc.connected ? `In ${vc.name} with ${vc.listeners.length} listening` : 'Not in a voice channel';
 
   const sourceNames = {
     IDLE: 'Standby',
@@ -257,8 +274,7 @@ function renderEngine(engine) {
   renderArtwork(track?.thumbnail);
   renderMediaSession(track);
 
-  const ratio = track && track.duration ? Math.min(1, track.elapsed / track.duration) : 0;
-  updateWaveformProgress(ratio);
+  renderProgress(track);
 
   el('stageEngine').textContent = track?.streamInfo ? track.streamInfo.engine : 'Standby';
   el('stageBitrate').textContent = track?.streamInfo ? track.streamInfo.bitrate : '0 ads';
@@ -270,18 +286,8 @@ function renderEngine(engine) {
     ? `${track.artist} · by ${track.requestedBy}`
     : 'Add a track to get started';
 
-  const pct = ratio * 100;
-  el('progressFill').style.width = `${pct}%`;
-  el('progressThumb').style.left = `${pct}%`;
-  el('scrubberTrack').setAttribute('aria-valuenow', String(Math.round(pct)));
-  el('elapsedTime').textContent = track ? formatTime(track.elapsed) : '0:00';
-  el('remainingTime').textContent = track
-    ? `-${formatTime(Math.max(0, track.duration - track.elapsed))}`
-    : '-0:00';
-
   el('playPauseBtn').classList.toggle('is-playing', Boolean(engine.isPlaying && track));
   el('playPauseBtn').setAttribute('aria-label', engine.isPlaying && track ? 'Pause' : 'Play');
-  el('scrubberTrack').setAttribute('aria-valuetext', track ? `${formatTime(track.elapsed)} of ${formatTime(track.duration)}` : 'Nothing playing');
   const loop = el('loopBtn');
   loop.classList.toggle('active', engine.loopMode !== 'off');
   loop.dataset.loop = engine.loopMode;
@@ -306,57 +312,119 @@ function renderEngine(engine) {
 
   // Queue: state arrives every second, so only rebuild the list when it actually changed
   // (rebuilding drops hover and focus, and can swallow clicks).
-  const queueKey = JSON.stringify(engine.queue.map((t) => [t.id, t.title, t.artist, t.requestedBy, t.duration]));
-  if (queueKey !== lastQueueKey) {
+  const row = (t) => t && [t.id, t.title, t.artist, t.requestedBy, t.duration, t.thumbnail];
+  const queueKey = JSON.stringify([row(engine.currentTrack), engine.isPlaying, engine.queue.map(row), (engine.recent ?? []).map(row)]);
+  if (queueKey !== lastQueueKey && !dragging) {
     lastQueueKey = queueKey;
-    renderQueue(engine.queue);
+    renderQueue(engine.queue, engine.currentTrack, engine.isPlaying, engine.recent ?? []);
   }
+
+  renderMine(); // the heart follows the song
+  stateAt = performance.now();
+  el('lyricsBtn').hidden = !engine.currentTrack && !lyricsOn;
+  if (lyricsOn) loadLyrics();
+  el('fairBtn').setAttribute('aria-pressed', String(engine.fairQueue));
+  el('autoplayBtn').setAttribute('aria-pressed', String(engine.autoplay));
 
   // System Tab
   renderSystem(engine);
 }
 
-function renderQueue(queue) {
+const ICON = {
+  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+  remove: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  again: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+};
+const icon = (name) =>
+  `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
+
+/** A cover, if the track has one we may show (our own or https), else a quiet placeholder. */
+function cover(track) {
+  const src = /^(https:\/\/|\/covers\/)/.test(track.thumbnail ?? '') ? track.thumbnail : '';
+  return src
+    ? `<img class="queue-cover" src="${escapeHtml(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+    : '<span class="queue-cover"></span>';
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function renderQueue(queue, current, playing, recent) {
   el('queueCount').textContent = queue.length;
-  const queueList = el('queueList');
-  if (queue.length === 0) {
-    queueList.innerHTML = `
-      <li class="queue-empty">
-        <div class="queue-empty-title">No tracks up next.</div>
-        <div class="queue-empty-actions">
-          <button class="btn-outline" data-quick-add="lofi chill beats" type="button">+ Lofi Beats</button>
-          <button class="btn-outline" data-quick-add="Neon Harbor Golden Hour" type="button">+ Golden Hour</button>
-          <button class="btn-outline" data-quick-add="Velvet Circuit Midnight Overpass" type="button">+ Midnight Overpass</button>
-        </div>
-      </li>`;
-  } else {
-    queueList.innerHTML = queue
-      .map(
-        (item, idx) => `
-      <li class="queue-item">
-        <span class="queue-index">${idx + 1}</span>
+  const parts = [];
+
+  if (current) {
+    parts.push(`
+      <li class="queue-heading">Now playing</li>
+      <li class="queue-item now${playing ? ' playing' : ''}">
+        ${cover(current)}
         <div class="queue-main">
-          <div class="queue-title">${escapeHtml(item.title)}</div>
+          <div class="queue-title">${escapeHtml(current.title)}</div>
+          <div class="queue-meta">${escapeHtml(current.artist)} · ${escapeHtml(current.requestedBy)}</div>
+        </div>
+        <span class="queue-eq" aria-label="${playing ? 'Playing' : 'Paused'}"><i></i><i></i><i></i></span>
+      </li>`);
+  }
+
+  if (queue.length) {
+    const total = queue.reduce((sum, t) => sum + (t.duration || 0), 0);
+    parts.push(`
+      <li class="queue-heading">
+        <span>Up next <span class="queue-sum">· ${plural(queue.length, 'song')} · ${formatTime(total)}</span></span>
+        <button class="queue-clear" data-q-clear type="button">Clear</button>
+      </li>`);
+    queue.forEach((item) => {
+      const id = escapeHtml(item.id);
+      const title = escapeHtml(item.title);
+      parts.push(`
+      <li class="queue-item" data-id="${id}">
+        ${cover(item)}
+        <div class="queue-main">
+          <div class="queue-title">${title}</div>
           <div class="queue-meta">${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}${
-            item.origin === 'spotify_matched' ? ' · Spotify → yt-dlp' : ''
+            item.origin === 'spotify_matched' ? ' · via Spotify' : ''
           }</div>
         </div>
         <span class="queue-duration">${formatTime(item.duration)}</span>
         <div class="queue-actions">
-          <button class="row-icon-btn" data-q-move="up" data-q-id="${escapeHtml(item.id)}" type="button" aria-label="Move ${escapeHtml(item.title)} up"${idx === 0 ? ' disabled' : ''}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
-          </button>
-          <button class="row-icon-btn" data-q-move="down" data-q-id="${escapeHtml(item.id)}" type="button" aria-label="Move ${escapeHtml(item.title)} down"${idx === queue.length - 1 ? ' disabled' : ''}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <button class="row-icon-btn" data-q-remove="${escapeHtml(item.id)}" type="button" aria-label="Remove ${escapeHtml(item.title)}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
+          <button class="row-icon-btn" data-q-remove="${id}" type="button" aria-label="Remove ${title}">${icon('remove')}</button>
+          <button class="row-icon-btn queue-grip" data-q-grip type="button" aria-label="Move ${title}: drag, or use the arrow keys">${icon('grip')}</button>
         </div>
-      </li>`
-      )
-      .join('');
+      </li>`);
+    });
+  } else {
+    parts.push(`
+      <li class="queue-empty">
+        <div class="queue-empty-title">${current ? 'Nothing up next.' : 'Nothing playing.'}</div>
+        <div class="queue-empty-hint">Search above, or <code>/play</code> in Discord.</div>
+        <button class="btn-outline" id="favoritesBtn" data-q-favorites type="button" hidden>Play your favourites</button>
+        <div class="queue-empty-actions" data-sim-only>
+          <button class="btn-outline" data-quick-add="lofi chill beats" type="button">+ Lofi Beats</button>
+          <button class="btn-outline" data-quick-add="Neon Harbor Golden Hour" type="button">+ Golden Hour</button>
+          <button class="btn-outline" data-quick-add="Velvet Circuit Midnight Overpass" type="button">+ Midnight Overpass</button>
+        </div>
+      </li>`);
   }
+  if (recent.length) {
+    parts.push('<li class="queue-heading">Played earlier</li>');
+    for (const item of recent) {
+      // Queue it again by its link, or by name when it was a Spotify match.
+      const query = /^https:\/\//.test(item.sourceUrl ?? '') ? item.sourceUrl : `${item.artist} ${item.title}`;
+      parts.push(`
+      <li class="queue-item past">
+        ${cover(item)}
+        <div class="queue-main">
+          <div class="queue-title">${escapeHtml(item.title)}</div>
+          <div class="queue-meta">${escapeHtml(item.artist)} · ${escapeHtml(item.requestedBy)}</div>
+        </div>
+        <span class="queue-duration">${formatTime(item.duration)}</span>
+        <div class="queue-actions">
+          <button class="row-icon-btn" data-quick-add="${escapeHtml(query)}" type="button" aria-label="Queue ${escapeHtml(item.title)} again" title="Queue again">${icon('again')}</button>
+        </div>
+      </li>`);
+    }
+  }
+  el('queueList').innerHTML = parts.join('');
+  renderMine();
 }
 
 function renderSystem(engine) {
@@ -630,22 +698,81 @@ el('queueList').addEventListener('click', (e) => {
     apiPost('/api/queue/add', { query: quickBtn.dataset.quickAdd, user: currentUser });
     return;
   }
+  if (e.target.closest('[data-q-favorites]')) {
+    apiPost('/api/profile/favorites', { user: currentUser });
+    return;
+  }
+  if (e.target.closest('[data-q-clear]')) {
+    apiPost('/api/queue/clear', {});
+    return;
+  }
   const removeBtn = e.target.closest('[data-q-remove]');
   if (removeBtn) {
     apiPost('/api/queue/remove', { id: removeBtn.dataset.qRemove });
     return;
   }
-  const moveBtn = e.target.closest('[data-q-move]');
-  if (moveBtn) {
-    apiPost('/api/queue/move', { id: moveBtn.dataset.qId, direction: moveBtn.dataset.qMove });
-  }
 });
+
+// Reordering: drag a song by its grip (mouse or touch), or focus the grip and use ↑ ↓.
+const upcoming = () => [...el('queueList').querySelectorAll('.queue-item[data-id]')];
+
+el('queueList').addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('[data-q-grip]');
+  if (!grip || e.button !== 0) return;
+  e.preventDefault();
+  dragging = grip.closest('.queue-item');
+  dragging.classList.add('dragging');
+  grip.setPointerCapture(e.pointerId);
+});
+
+el('queueList').addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  // The row goes before the first other row whose middle is below the pointer.
+  const others = upcoming().filter((row) => row !== dragging);
+  const before = others.find((row) => {
+    const box = row.getBoundingClientRect();
+    return e.clientY < box.top + box.height / 2;
+  });
+  if (before) before.before(dragging);
+  else others.at(-1)?.after(dragging);
+});
+
+function endDrag() {
+  if (!dragging) return;
+  const row = dragging;
+  dragging = null;
+  row.classList.remove('dragging');
+  lastQueueKey = null; // show the server's order once it answers
+  apiPost('/api/queue/move', { id: row.dataset.id, to: upcoming().indexOf(row) });
+}
+el('queueList').addEventListener('pointerup', endDrag);
+el('queueList').addEventListener('pointercancel', endDrag);
+
+el('queueList').addEventListener('keydown', (e) => {
+  const grip = e.target.closest('[data-q-grip]');
+  if (!grip || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  const row = grip.closest('.queue-item');
+  const to = upcoming().indexOf(row) + (e.key === 'ArrowUp' ? -1 : 1);
+  if (to < 0 || to >= upcoming().length) return;
+  lastQueueKey = null;
+  apiPost('/api/queue/move', { id: row.dataset.id, to }).then(() =>
+    // Keep the keyboard on the song that moved.
+    requestAnimationFrame(() => el('queueList').querySelector(`[data-id="${CSS.escape(row.dataset.id)}"] [data-q-grip]`)?.focus())
+  );
+});
+
+// Taking turns and autoplay: two switches under the queue.
+for (const [id, url] of [['fairBtn', '/api/settings/fair'], ['autoplayBtn', '/api/settings/autoplay']]) {
+  el(id).addEventListener('click', () => apiPost(url, { on: el(id).getAttribute('aria-pressed') !== 'true' }));
+}
 
 // Discord tab
 el('userPills').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-user]');
   if (!btn) return;
   currentUser = btn.dataset.user;
+  renderMine();
   document.querySelectorAll('#userPills .seg-btn').forEach((b) => b.classList.remove('active'));
   btn.classList.add('active');
 });
@@ -699,7 +826,104 @@ function soundStatus(text) {
   el('soundStatus').textContent = text;
 }
 
+// --- Lyrics: the song's lines in the stage, the current one lit, as the song plays ---------
+let lyricsOn = localStorage.getItem('fleetsound-lyrics') === 'on';
+let lyricsFor; // the track id the shown lines belong to
+let lyricLines = [];
+let litLine = -1;
+let stateAt = performance.now(); // when the last elapsed time arrived, to move between ticks
+
+function songSeconds() {
+  const t = latestState?.currentTrack;
+  if (!t) return 0;
+  return t.elapsed + (latestState.isPlaying ? (performance.now() - stateAt) / 1000 : 0);
+}
+
+async function loadLyrics() {
+  const id = latestState?.currentTrack?.id ?? null;
+  if (!lyricsOn || id === lyricsFor) return;
+  lyricsFor = id;
+  lyricLines = [];
+  litLine = -1;
+  const box = el('lyrics');
+  box.innerHTML = id ? '<p class="lyrics-note">Looking for lyrics…</p>' : '<p class="lyrics-note">Nothing playing.</p>';
+  if (!id) return;
+  const res = await fetch('/api/lyrics').then((r) => r.json()).catch(() => ({}));
+  if (res.trackId !== lyricsFor) return; // the song changed meanwhile
+  lyricLines = res.lines ?? [];
+  box.innerHTML = lyricLines.length
+    ? lyricLines.map((l) => `<p data-at="${l.at}">${escapeHtml(l.text)}</p>`).join('')
+    : '<p class="lyrics-note">No lyrics found for this song.</p>';
+  box.scrollTop = 0;
+}
+
+function showLyrics(on) {
+  lyricsOn = on;
+  localStorage.setItem('fleetsound-lyrics', on ? 'on' : 'off');
+  el('lyricsBtn').setAttribute('aria-pressed', String(on));
+  el('waveformStage').classList.toggle('show-lyrics', on);
+  el('lyrics').hidden = !on;
+  lyricsFor = undefined;
+  loadLyrics();
+}
+
+// The lit line follows the song; the view scrolls it to the middle, gently.
+setInterval(() => {
+  if (!lyricsOn || !lyricLines.length) return;
+  const now = songSeconds();
+  let index = -1;
+  while (index + 1 < lyricLines.length && lyricLines[index + 1].at <= now) index += 1;
+  if (index === litLine) return;
+  const rows = el('lyrics').children;
+  rows[litLine]?.classList.remove('lit');
+  litLine = index;
+  const row = rows[index];
+  if (!row) return;
+  row.classList.add('lit');
+  const box = el('lyrics');
+  box.scrollTo({ top: row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2, behavior: 'smooth' });
+}, 200);
+
+el('lyricsBtn').addEventListener('click', () => showLyrics(!lyricsOn));
+el('lyrics').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-at]');
+  if (row) apiPost('/api/player/control', { action: 'seek', value: Math.floor(Number(row.dataset.at)) });
+});
+
+// --- Intros and favourites: yours, as a signed-in member (or who you send as, in the simulation) ---
+const me = () => viewerName ?? (latestState?.mode === 'simulation' ? currentUser : null);
+const songKey = (t) => (/^https:\/\//.test(t.sourceUrl ?? '') ? t.sourceUrl : `${t.artist}|${t.title}`.toLowerCase());
+
+function renderMine() {
+  const mine = profiles[me()] ?? { intro: null, liked: [] };
+  const track = latestState?.currentTrack;
+  const like = el('likeBtn');
+  like.hidden = !me() || !track;
+  const liked = Boolean(track && mine.liked.includes(songKey(track)));
+  like.setAttribute('aria-pressed', String(liked));
+  like.title = liked ? 'In your favourites · remove' : 'Save to your favourites';
+  like.setAttribute('aria-label', like.title);
+
+  el('introPick').hidden = !me() || !soundNames.length;
+  const select = el('introSelect');
+  const options = ['', ...soundNames];
+  if (select.dataset.options !== options.join('|')) {
+    select.dataset.options = options.join('|');
+    select.innerHTML = options.map((n) => `<option value="${escapeHtml(n)}">${n ? escapeHtml(n) : 'None'}</option>`).join('');
+  }
+  select.value = mine.intro ?? '';
+
+  const fav = el('favoritesBtn');
+  if (fav) fav.hidden = !mine.liked.length;
+}
+
+el('likeBtn').addEventListener('click', () => apiPost('/api/profile/like', { user: currentUser }));
+el('introSelect').addEventListener('change', (e) =>
+  apiPost('/api/profile/intro', { sound: e.target.value || null, user: currentUser }));
+
 function renderSounds(names = []) {
+  soundNames = names;
+  renderMine();
   el('soundCount').textContent = names.length;
   el('soundGrid').innerHTML = names.length
     ? names.map((n) => {
@@ -771,6 +995,7 @@ soundView.addEventListener('drop', (e) => {
 
 // Initial waveform & SSE stream
 buildWaveform('idle');
+if (lyricsOn) showLyrics(true);
 requestAnimationFrame(drawBars);
 
 /** The signed-in Discord member, with a way out. Hidden without a Discord login. */
@@ -798,6 +1023,8 @@ function connectEvents() {
     });
   on('snapshot', (snap) => {
     retryDelay = 1000;
+    viewerName = snap.viewer?.name ?? null;
+    profiles = snap.profiles ?? {};
     renderViewer(snap.viewer);
     renderListen(snap.listen);
     renderSounds(snap.sounds);
@@ -807,15 +1034,28 @@ function connectEvents() {
     renderLogs(snap.logs);
   });
   on('state', renderEngine);
+  on('tick', ({ id, elapsed, isPlaying }) => {
+    const track = latestState?.currentTrack;
+    if (track?.id !== id) return;
+    track.elapsed = elapsed;
+    latestState.isPlaying = isPlaying;
+    stateAt = performance.now();
+    renderProgress(track);
+  });
   on('levels', receiveLevels);
   on('sounds', renderSounds);
   on('sound', flashSound);
+  on('profiles', (next) => {
+    profiles = next;
+    renderMine();
+  });
   on('listeners', (listeners) => renderListen({ ...latestListen, listeners }));
   on('discord', renderDiscordMessages);
   on('log', prependLog);
   events.addEventListener('error', () => {
-    el('statusDot').style.background = 'var(--status-warn)';
+    el('voiceIndicator').classList.add('offline');
     el('voiceStatusText').textContent = 'Reconnecting…';
+    el('voiceStatusCount').textContent = '';
     if (events.readyState === EventSource.CLOSED) {
       events.close();
       // Refused rather than dropped? Then the session ran out: sign in again.

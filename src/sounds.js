@@ -14,6 +14,7 @@ export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_SECONDS = 15;
 const MAX_SOUNDS = 100;
 const COOLDOWN_MS = 1000; // per person: friends, but still
+const INTRO_COOLDOWN_MS = 60_000; // hopping in and out of voice is not a soundboard
 
 /** "Sad Trombone " → "sad trombone"; letters, digits, spaces, - and _ only. */
 export function soundName(value) {
@@ -123,9 +124,11 @@ export class SimSoundLibrary {
 /** Plays sounds into the voice channel, and tells everyone who played what. */
 export class Soundboard {
   #lastPlay = new Map(); // person → time
+  #lastIntro = new Map(); // person → time
 
-  constructor({ library, output = null, engine, eventBus, now = Date.now }) {
+  constructor({ library, output = null, engine, eventBus, profiles = null, now = Date.now }) {
     this.library = library;
+    this.profiles = profiles;
     this.output = output;
     this.engine = engine;
     this.eventBus = eventBus;
@@ -150,6 +153,27 @@ export class Soundboard {
     return { ok: true, name };
   }
 
+  /** Picks (or with null, clears) the sound that plays when `by` joins the voice channel. */
+  setIntro(rawName, by) {
+    const name = rawName ? soundName(rawName) : null;
+    if (name && !this.library.path(name)) throw new UserError(`There is no sound called "${name}".`);
+    this.profiles.setIntro(by, name);
+    this.eventBus.log('sounds', name ? `${by} picked "${name}" as their intro.` : `${by} has no intro any more.`, 'info');
+    return { ok: true, intro: name };
+  }
+
+  /** Someone joined the voice channel: their intro plays, at most once a minute. */
+  playIntro(person) {
+    const name = this.profiles?.intro(person);
+    const file = name && this.library.path(name);
+    if (!file || !this.engine.voiceChannel.connected) return;
+    if (this.now() - (this.#lastIntro.get(person) ?? 0) < INTRO_COOLDOWN_MS) return;
+    this.#lastIntro.set(person, this.now());
+    this.output?.playSound(file);
+    this.eventBus.log('sounds', `${person} joined: "${name}".`, 'info');
+    this.eventBus.emit('sound', { name, by: person });
+  }
+
   stop(by) {
     this.output?.stopSounds();
     this.eventBus.log('sounds', `Sounds stopped by ${by}.`, 'info');
@@ -166,6 +190,7 @@ export class Soundboard {
   remove(rawName, by) {
     const name = soundName(rawName);
     if (!this.library.remove(name)) return { ok: false, reason: `There is no sound called "${name}".` };
+    this.profiles?.forgetSound(name);
     this.eventBus.log('sounds', `${by} removed the sound "${name}".`, 'warn');
     this.eventBus.emit('sounds', this.list());
     return { ok: true };

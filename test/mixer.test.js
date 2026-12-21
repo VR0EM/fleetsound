@@ -68,16 +68,15 @@ test('live music cannot be paused here', async () => {
   assert.equal(mixer.musicAudible(), true);
 });
 
-test('a replaced song does not report its end', async () => {
-  const mixer = new Mixer();
-  let ended = 0;
-  const first = source(1000, 1, { open: true });
-  mixer.setMusic(first, { onEnd: () => { ended += 1; } });
-  mixer.ignoreMusicEnd();
-  mixer.setMusic(source(2000, 1));
-  first.end();
-  assert.equal(await frame(mixer), 2000);
-  assert.equal(ended, 0);
+test('counts how much of the music was played, from zero for each new song', async () => {
+  const mixer = new Mixer({ soundGain: 1 });
+  mixer.setMusic(source(1000, 10));
+  mixer.addSound(source(10, 50)); // sounds don't move the music's clock
+  await frame(mixer);
+  await frame(mixer);
+  assert.equal(mixer.musicSeconds, (2 + 2) * 0.02, 'what was handed on, read-ahead included');
+  mixer.setMusic(source(1000, 10));
+  assert.equal(mixer.musicSeconds, 0);
 });
 
 test('keeps at most three sounds, cutting off the oldest, and stops them all', async () => {
