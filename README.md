@@ -27,7 +27,10 @@
 <br>
 
 <p align="center">
-  <img src="docs/assets/hero.png" alt="The FleetSound web remote: a live spectrum, the current song and the queue">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/remote-light.webp">
+    <img src="docs/assets/remote-dark.webp" alt="The FleetSound web remote: the cover with a live waveform, who is listening, and the queue">
+  </picture>
 </p>
 
 FleetSound is a music bot you run yourself, for one server of friends. Anyone in voice can `/play` a search, a YouTube link or a Spotify link; whoever has Spotify Premium can also play to FleetSound straight from the Spotify app. Everyone hears the same thing, in the same channel, and controls it from Discord or from a web remote they sign in to with Discord. Can't join voice? Listen along in the browser. And when the night is over, FleetSound posts the set.
@@ -40,7 +43,9 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **A Spotify Connect speaker.** Pick FleetSound in the Spotify app, start a Jam, and the whole channel listens along.
 - **No gaps, instant skips.** The next song is always preloaded, and seeking is instant.
 - **The best sound Discord allows.** Opus at exactly your voice channel's bitrate.
-- **A web remote with a live spectrum.** The bars move with the music as it is played, measured on the server.
+- **A web remote for everyone.** The cover, the queue and who is listening, with a waveform that moves with the music as it is played; drag it to jump through the song. FleetSound in no channel yet? One click brings it to yours.
+- **Undo.** Removed a song, or cleared the whole queue? One click (or Ctrl Z), within a minute, puts it back.
+- **Made for your phone too.** A small player stays in reach while you scroll through the queue.
 - **Listen along from anywhere.** Not in voice, at work, on your phone? Tap the headphones in the web remote and hear the same music in the browser, with the song on your lock screen. Behind the same Discord sign-in.
 - **A soundboard for your friends.** Drop an audio clip on the web remote and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel, and the soundboard has its own volume.
 - **Your own entrance.** Pick a sound as your intro, and it plays when you join the voice channel.
@@ -49,27 +54,27 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **Suggestions as you type.** `/play` and the web remote's search suggest your favourites and recent songs first, then YouTube's own searches.
 - **Favourites.** Heart a song (or `/like` it), and `/favorites` queues yours, shuffled. The web remote lists them, to queue or remove one by one.
 - **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week.
-- **Remembers.** The queue, volume and settings survive restarts and updates.
+- **Stays up.** When Discord's voice server or your network drops out, FleetSound comes back by itself and the song goes on. The queue, volume and settings survive restarts and updates.
+- **Respects your channels.** A voice channel someone can't see in Discord stays hidden from them in the web remote too.
 - **Polite in chat.** One silent now-playing panel; mistakes are shown only to whoever made them.
 
 <br>
 
-<p align="center">
-  <img src="docs/assets/discord.png" alt="FleetSound in a Discord channel: a slash command and the now-playing panel with buttons">
-</p>
-
-<p align="center">
-  <img src="docs/assets/spotify.png" alt="Picking FleetSound as a Spotify Connect device; the voice channel listens along">
-</p>
-
-<p align="center">
-  <img src="docs/assets/web.png" alt="The web remote in light and dark">
-</p>
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/phone.webp" alt="The web remote on a phone, in dark and light, with the small player at the bottom of the queue"></td>
+    <td width="50%"><img src="docs/assets/discord.webp" alt="The now-playing panel in a Discord channel, with buttons"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/lyrics.webp" alt="Synced lyrics in the web remote, the current line lit"></td>
+    <td><img src="docs/assets/sounds.webp" alt="The soundboard in the web remote, with your own intro sound"></td>
+  </tr>
+</table>
 
 ## How it works
 
 <p align="center">
-  <img src="docs/assets/how.png" alt="Discord, the web remote and the Spotify app all drive FleetSound, which plays into one voice channel">
+  <img src="docs/assets/how.webp" alt="Discord, the web remote and the Spotify app all drive FleetSound, which plays into one voice channel">
 </p>
 
 Discord commands, the web remote and the Spotify app all talk to one engine. It owns the voice channel and decides who plays: the queue, or Spotify Connect (`HANDOVER_POLICY` says what happens when both want to). Songs are fetched with `yt-dlp`, decoded by `ffmpeg` and encoded to Opus for Discord. More in [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -92,26 +97,38 @@ Open <http://localhost:3080>, add songs, and try the Discord commands as `You`, 
 
 You need Docker and a Discord server where you can add bots.
 
-1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, add a **Bot** and copy its token.
-2. Copy your server id: enable Developer Mode in Discord, right-click the server, *Copy Server ID*.
-3. Configure and start:
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. Copy its **Application ID**, and under **Bot** its token.
+2. Invite the bot to your server, with exactly the permissions it needs (view channels, send messages, embed links, connect and speak). Put your Application ID in this link and open it:
+
+   ```text
+   https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot+applications.commands&permissions=3165184
+   ```
+
+3. Copy your server id: enable Developer Mode in Discord, right-click the server, *Copy Server ID*.
+4. Get FleetSound and make its settings file:
 
    ```bash
    git clone https://github.com/VR0EM/fleetsound.git && cd fleetsound
-   cp .env.example .env    # set FLEETSOUND_MODE=production, DISCORD_BOT_TOKEN and DISCORD_GUILD_ID
+   cp .env.example .env
+   ```
+
+5. In `.env`, set `FLEETSOUND_MODE=production` (it starts as `simulation`), `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` (the server id). Then start it:
+
+   ```bash
+   mkdir -p data && sudo chown 1000 data    # Linux only: FleetSound saves here as uid 1000
    docker compose up -d
    ```
 
-4. Not in your server yet? `docker compose logs` shows an invite link with exactly the permissions FleetSound needs: view channels, send messages, embed links, connect and speak.
-
 Join a voice channel and type `/play`. The web remote is at `http://<your-server>:3080`.
 
-Compose pulls the prebuilt image for `amd64` or `arm64`; with local changes, `docker compose up -d --build` builds it instead. To update: `git pull && docker compose pull && docker compose up -d`. Everything worth keeping (queue, settings, Spotify login) lives in `./data`, which must be writable by uid 1000.
+Compose pulls the prebuilt image for `amd64` or `arm64`; with local changes, `docker compose up -d --build` builds it instead. To update: `git pull && docker compose pull && docker compose up -d`. Everything worth keeping (queue, settings, sounds, favourites, Spotify login) lives in `./data`.
 
 <details>
 <summary><strong>Spotify Connect</strong> (optional, needs Spotify Premium)</summary>
 
-1. On first start, the web remote (*System* tab) and the log show a pairing link and code. Open it and approve; the login is kept, so this happens once.
+<p align="center"><img src="docs/assets/spotify.webp" width="640" alt="Picking FleetSound as a Spotify Connect device; the voice channel listens along"></p>
+
+1. On first start, the web remote (*System* tab) shows a pairing link and code. Open it and approve; the login is kept, so this happens once.
 2. Bring FleetSound into a voice channel (`/join`), pick *FleetSound* under *Connect to a device* in the Spotify app, and press play.
 3. To let friends add songs, start a **Jam** in the Spotify app while it plays on FleetSound.
 
@@ -131,7 +148,7 @@ Without them you can set `ACCESS_TOKEN` (one shared secret: open `/?token=…` o
 
 To share the remote outside your home network without opening ports, put it behind a tunnel such as Cloudflare Tunnel or Tailscale Funnel, and use that address as `PUBLIC_URL`.
 
-Everyone who gets in can play, pause, skip, queue, remove their own songs and use the soundboard. Set `ADMIN_ROLE` to the name or id of a role in your server to keep the rest to a few people: stopping, the volumes, clearing the queue and removing other people's songs, replacing or removing sounds, Spotify Connect (including its pairing link), the settings and the engine log. The same goes for the slash commands (`/stop`, `/leave`, `/clear`, `/volume <level>`, and `/remove` for someone else's song). The server's owner and the access token always count as admins.
+Everyone who gets in can play, pause, skip, queue, remove their own songs and use the soundboard. Set `ADMIN_ROLE` to the name or id of a role in your server to keep the rest to a few people: stopping, the volumes, clearing the queue and removing other people's songs, replacing or removing sounds, Spotify Connect (including its pairing link), the settings and the log. The same goes for the slash commands (`/stop`, `/leave`, `/clear`, `/volume <level>`, and `/remove` for someone else's song). The server's owner and the access token always count as admins.
 
 </details>
 
@@ -157,7 +174,7 @@ FleetSound encodes at exactly the voice channel's bitrate. Raise it under *Edit 
 | `/remove <number>` · `/clear` | Remove one song, or all |
 | `/volume [0–100]` | Show or set the volume |
 | `/stop` | Stop playback; the queue stays |
-| `/join` · `/leave` | Bring FleetSound to your channel (the web remote has a button for it too), or send it away |
+| `/join` · `/leave` | Bring FleetSound to your channel, also from another one with the song playing on, or send it away |
 | `/sound <name>` · `/soundboard` | Play a sound over the music, or post a grid of sound buttons |
 | `/intro [sound · off]` | The sound that plays when you join voice |
 | `/like` · `/favorites` | Save the song that plays, or queue your favourites, shuffled |
@@ -200,6 +217,8 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 **Can it play in several servers?** No, on purpose: one bot per server of friends keeps it simple. Run a second container with another bot token for another server.
 
 **Live streams?** Not supported. Searches skip them, and songs over two hours, which keeps memory in check.
+
+**Songs won't play?** YouTube sometimes refuses a server for a while. After three refused songs in a row FleetSound stops and keeps the queue; try *play* again later, or give it a `cookies.txt` (see *Better sound*). The log in the *System* tab says what YouTube answered.
 
 **Is this allowed?** Streaming YouTube with `yt-dlp` and running an unofficial Spotify client are against the terms of service of YouTube and Spotify, and public music bots built this way have been shut down. FleetSound is meant for a private server among friends; you are responsible for how you use it.
 

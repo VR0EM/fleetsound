@@ -55,7 +55,8 @@ The engine treats Spotify as a device that *reports* what happens (`playing`, `p
 - **One stream, mixed.** Discord plays one resource for as long as FleetSound is in the channel: the `Mixer` (`src/adapters/mixer.js`). It takes the music (a song or Spotify Connect) and up to three soundboard sounds, applies the music's volume and the soundboard's own volume (0–200%), and hands out 20 ms frames. Sounds are evened out to −16 LUFS while songs from YouTube measured around −6 to −8 LUFS, so at 100% sounds get +6 dB (about as loud as the music) and 200% doubles that; the music is never turned down for them. A soft limiter bends peaks of sounds over music below full scale instead of clipping them; music on its own never goes through it. A new song or a seek swaps the music under it. With nothing to play it hands out nothing, so FleetSound stops speaking; pausing a song simply stops reading it, while sounds go on.
 - **Live levels.** Right before the player, a pass-through runs a small FFT and reports 24 band levels about 23 times a second. The player pulls audio at playback pace, so the web remote's bars follow what people hear.
 - **Listen along.** The meter also hands each chunk to a `Broadcast`, which runs one `ffmpeg` (PCM to 192 kbps MP3) while at least one browser has `/api/listen` open, and none otherwise. Pauses and gaps are filled with silence so browsers keep the stream. Listeners hear what the channel hears, sounds and volume included. A listener that falls a megabyte behind is dropped.
-- **YouTube hiccups.** A download that YouTube refuses (HTTP 403) before any audio arrives is retried up to three times.
+- **YouTube hiccups.** A download that YouTube refuses (HTTP 403) before any audio arrives is retried up to three times. When three songs in a row will not play, the engine stops and puts them back at the front of the queue, instead of running through all of it.
+- **Staying connected.** `voiceOutput` keeps asking for the voice connection while it is lost, at a steady pace, for up to ten minutes; the song waits and goes on where it was. Only then does FleetSound leave the channel.
 
 ## Spotify Connect
 
@@ -76,6 +77,10 @@ Spotify tracks, albums and playlists are read from Spotify's public embed pages 
 - **Open**, on a private network.
 
 Writes only accept JSON, which a cross-site form cannot send, and every page carries a strict Content-Security-Policy.
+
+What a browser gets depends on who is signed in. `stateFor()` in `src/app.js` hides the voice channel's name and listeners from members who can't see that channel in Discord, and the Spotify pairing link from everyone but admins; the log goes to admins only. Of the engine's other events, only those in `SHARED_EVENTS` leave the server.
+
+Removing songs, clearing the queue and removing a favourite answer with an undo token that works for a minute; `POST /api/undo` puts the songs back.
 
 ## State across restarts
 

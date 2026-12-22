@@ -4,16 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FleetSound · Self-hosted music for your Discord server</title>
-  <meta name="description" content="A music bot you run yourself: YouTube, Spotify and a soundboard in one voice channel, with synced lyrics, autoplay and a live web remote. Free and open source.">
+  <meta name="description" content="A music bot you run yourself: YouTube, Spotify and a soundboard in one voice channel, with synced lyrics, autoplay and a live web remote for everyone. Free and open source.">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <meta property="og:title" content="FleetSound">
   <meta property="og:description" content="Self-hosted music for your Discord server. YouTube, Spotify and a soundboard in one voice channel.">
-  <meta property="og:image" content="https://vr0em.github.io/fleetsound/assets/hero.png">
+  <meta property="og:image" content="https://vr0em.github.io/fleetsound/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta property="og:url" content="https://vr0em.github.io/fleetsound/">
   <meta name="twitter:card" content="summary_large_image">
   <style>
     @font-face { font-family: "Plus Jakarta Sans"; font-weight: 400 800; font-display: swap; src: url("assets/fonts/plus-jakarta-sans-latin.woff2") format("woff2"); }
-    :root { --bg: #0f1216; --surface: rgba(27, 31, 38, 0.72); --ink: #f0f2f5; --ink-2: #8c95a3; --ink-3: #5d6673; --line: rgba(255, 255, 255, 0.08); --line-2: rgba(255, 255, 255, 0.14); }
+    :root { --bg: #0f1216; --surface: rgba(27, 31, 38, 0.72); --ink: #f0f2f5; --ink-2: #8c95a3; --line: rgba(255, 255, 255, 0.08); --line-2: rgba(255, 255, 255, 0.14); }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
     body { font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
@@ -40,18 +42,23 @@
     .btn svg { width: 18px; height: 18px; }
     .shot { display: block; width: 100%; height: auto; border-radius: 22px; border: 1px solid var(--line); box-shadow: 0 40px 120px -50px rgba(0, 0, 0, 0.8); }
     section { padding-block: 120px 0; }
-    section.stack { padding-top: 96px; }
+    .row { display: grid; grid-template-columns: 5fr 7fr; gap: 64px; align-items: center; }
+    .row:nth-child(even) { grid-template-columns: 7fr 5fr; }
+    .row:nth-child(even) > div { order: 1; }
+    .row p { color: var(--ink-2); font-size: 1.05rem; max-width: 42ch; }
+    .row p + p { margin-top: 12px; }
+    .row h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); }
     footer { margin-top: 120px; }
     h2 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -0.04em; line-height: 1.08; font-weight: 700; margin: 14px 0 18px; }
     .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; }
     .card { padding: 26px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
     .card h3 { font-size: 1.05rem; letter-spacing: -0.01em; margin-bottom: 6px; }
     .card p { color: var(--ink-2); font-size: 0.95rem; }
-    .stack { display: flex; flex-direction: column; gap: 40px; }
+    .stack { display: flex; flex-direction: column; gap: 104px; }
     .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; counter-reset: step; }
     .steps .card::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-2); font-weight: 700; font-size: 0.9rem; margin-bottom: 16px; }
     pre { margin-top: 28px; padding: 22px 24px; border-radius: 16px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); overflow-x: auto; font: 0.9rem/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d9dde3; }
-    pre .c { color: var(--ink-3); }
+    pre .c { color: var(--ink-2); }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
     .faq { margin-top: 32px; border-top: 1px solid var(--line); }
     details { border-bottom: 1px solid var(--line); padding: 20px 0; }
@@ -59,9 +66,9 @@
     summary::after { content: "+"; color: var(--ink-2); font-weight: 400; }
     details[open] summary::after { content: "−"; }
     details p { color: var(--ink-2); margin-top: 10px; max-width: 70ch; }
-    footer { padding-block: 48px 64px; color: var(--ink-3); font-size: 0.85rem; border-top: 1px solid var(--line); }
+    footer { padding-block: 48px 64px; color: var(--ink-2); font-size: 0.85rem; border-top: 1px solid var(--line); }
     footer .wrap { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-    @media (max-width: 800px) { .grid, .steps { grid-template-columns: 1fr; } nav .links a:not(.gh) { display: none; } header { padding-block: 72px 48px; } section { padding-top: 80px; } .wrap { padding-inline: 20px; } }
+    @media (max-width: 800px) { .grid, .steps { grid-template-columns: 1fr; } .row, .row:nth-child(even) { grid-template-columns: 1fr; gap: 24px; } .row:nth-child(even) > div { order: 0; } .stack { gap: 72px; } nav .links a:not(.gh) { display: none; } header { padding-block: 72px 48px; } section { padding-top: 80px; } .wrap { padding-inline: 20px; } }
   </style>
 </head>
 <body>
@@ -81,7 +88,7 @@
 
   <header class="wrap">
     <div class="eyebrow">Free and open source</div>
-    <h1>Music for your Discord, self-hosted.</h1>
+    <h1>Music for your Discord, <span style="white-space: nowrap">self-hosted.</span></h1>
     <p class="lead">YouTube, Spotify and a soundboard in one voice channel, with synced lyrics and a live web remote for everyone.</p>
     <div class="ctas">
       <a class="btn solid" href="#start">Get started</a>
@@ -92,47 +99,85 @@
     </div>
   </header>
 
-  <div class="wrap"><img class="shot" src="assets/app.png" alt="The FleetSound web remote: a live spectrum, the current song and the queue" width="1600" height="900"></div>
+  <div class="wrap"><img class="shot" src="assets/remote-dark.webp" alt="The FleetSound web remote: the cover with a live waveform, who is listening, and the queue" width="2560" height="1520"></div>
 
   <section id="features" class="wrap">
     <div class="eyebrow">Features</div>
     <h2>Everything a friend group needs. Nothing it doesn't.</h2>
     <div class="grid">
       <div class="card"><h3>Plays what people paste</h3><p>YouTube searches, videos and playlists. Spotify tracks, albums and playlists, without anyone's Spotify account.</p></div>
-      <div class="card"><h3>A Spotify Connect speaker</h3><p>Pick FleetSound in the Spotify app, start a Jam, and the whole channel listens along.</p></div>
-      <div class="card"><h3>A soundboard for everyone</h3><p>Drop a clip on the web remote and fire it over the music, from the browser or Discord. Every clip is evened out in loudness.</p></div>
-      <div class="card"><h3>Your own entrance</h3><p>Pick a sound as your intro, and it plays the moment you join the voice channel.</p></div>
-      <div class="card"><h3>Lyrics that follow along</h3><p>The line being sung lights up in the web remote. Tap a line to jump there.</p></div>
+      <div class="card"><h3>Comes when you click</h3><p>In a voice channel, but the music isn't? One click in the web remote brings FleetSound to you.</p></div>
       <div class="card"><h3>The party doesn't stop</h3><p>When the queue runs out, autoplay keeps going with related songs, never one played lately.</p></div>
       <div class="card"><h3>Everyone gets a turn</h3><p>Take turns plays everyone's first song before anyone's second, so one playlist can't take over the night.</p></div>
       <div class="card"><h3>Listen along anywhere</h3><p>Not in voice? Hear the same music in your browser, with the song on your lock screen.</p></div>
       <div class="card"><h3>Favourites and recaps</h3><p>Heart a song to queue it again later. When the night ends, FleetSound posts the set: top DJ, on repeat, quickest skip.</p></div>
       <div class="card"><h3>No gaps, instant skips</h3><p>The next song is always preloaded, and a skip or seek is heard at once.</p></div>
+      <div class="card"><h3>Undo</h3><p>Removed a song, or cleared the whole queue by accident? One click puts it back.</p></div>
+      <div class="card"><h3>Stays up</h3><p>When Discord's voice server or your network drops out, FleetSound comes back by itself and the song goes on.</p></div>
       <div class="card"><h3>The best sound Discord allows</h3><p>Opus at exactly your voice channel's bitrate.</p></div>
+      <div class="card"><h3>Respects your channels</h3><p>A voice channel someone can't see in Discord stays hidden from them in the web remote too.</p></div>
       <div class="card"><h3>Small and private</h3><p>One container, about 100 MB of memory. No accounts, no tracking, no database.</p></div>
     </div>
   </section>
 
   <section class="wrap stack">
-    <img class="shot" src="assets/sounds.png" alt="The soundboard in the web remote, with your own intro sound" width="1600" height="900" loading="lazy">
-    <img class="shot" src="assets/lyrics.png" alt="Synced lyrics in the web remote, the current line lit" width="1600" height="900" loading="lazy">
-    <img class="shot" src="assets/discord.png" alt="FleetSound in a Discord channel: a slash command and the now-playing panel with buttons" width="1600" height="900" loading="lazy">
-    <img class="shot" src="assets/spotify.png" alt="Picking FleetSound as a Spotify Connect device; the voice channel listens along" width="1600" height="900" loading="lazy">
-    <img class="shot" src="assets/web.png" alt="The web remote in light and dark" width="1600" height="900" loading="lazy">
-    <img class="shot" src="assets/how.png" alt="Discord, the web remote and the Spotify app all drive FleetSound, which plays into one voice channel" width="1600" height="900" loading="lazy">
+    <div class="row">
+      <div>
+        <div class="eyebrow">Web remote</div>
+        <h2>A remote for the whole server.</h2>
+        <p>Friends sign in with Discord. They see who is listening and who picked the song, add their own, and drag the waveform to jump through it.</p>
+        <p>On a phone, a small player stays in reach while you scroll. In light and dark.</p>
+      </div>
+      <img class="shot" src="assets/phone.webp" alt="The web remote on a phone, in dark and light, with the small player at the bottom of the queue" width="1600" height="1200" loading="lazy">
+    </div>
+    <div class="row">
+      <div>
+        <div class="eyebrow">Lyrics</div>
+        <h2>Sing along.</h2>
+        <p>The line being sung lights up as the song plays. Tap one to jump there.</p>
+      </div>
+      <img class="shot" src="assets/lyrics.webp" alt="Synced lyrics in the web remote, the current line lit" width="1600" height="1200" loading="lazy">
+    </div>
+    <div class="row">
+      <div>
+        <div class="eyebrow">Soundboard</div>
+        <h2>Make an entrance.</h2>
+        <p>Drop in a clip and fire it over the music, from the browser or Discord. Every clip is evened out in loudness.</p>
+        <p>Pick one as your intro, and the whole channel hears you arrive.</p>
+      </div>
+      <img class="shot" src="assets/sounds.webp" alt="The soundboard in the web remote, with your own intro sound" width="1600" height="1200" loading="lazy">
+    </div>
+    <div class="row">
+      <div>
+        <div class="eyebrow">Discord</div>
+        <h2>Lives in your server.</h2>
+        <p>Twenty-five slash commands, from <code>/play</code> to <code>/intro</code>, and one silent now-playing panel with buttons. Mistakes are shown only to whoever made them.</p>
+      </div>
+      <img class="shot" src="assets/discord.webp" alt="The now-playing panel in a Discord channel, with buttons" width="1600" height="1200" loading="lazy">
+    </div>
+    <div class="row">
+      <div>
+        <div class="eyebrow">Spotify Connect</div>
+        <h2>Play from Spotify. Everyone hears it.</h2>
+        <p>FleetSound is a Connect speaker. Pick it in the Spotify app, start a Jam, and the whole channel listens along.</p>
+      </div>
+      <img class="shot" src="assets/spotify.webp" alt="Picking FleetSound as a Spotify Connect device; the voice channel listens along" width="1600" height="1200" loading="lazy">
+    </div>
+    <img class="shot" src="assets/how.webp" alt="Discord, the web remote and the Spotify app all drive FleetSound, which plays into one voice channel" width="2000" height="1125" loading="lazy">
   </section>
 
   <section id="start" class="wrap">
     <div class="eyebrow">Get started</div>
     <h2>Running in five minutes.</h2>
     <div class="steps">
-      <div class="card"><h3>Create a bot</h3><p>In the <a href="https://discord.com/developers/applications">Discord Developer Portal</a>, create an application, add a bot and copy its token.</p></div>
-      <div class="card"><h3>Configure</h3><p>Put the token and your server id in <code>.env</code>. That is all it needs.</p></div>
-      <div class="card"><h3>Start</h3><p>Run it with Docker on any machine, <code>amd64</code> or <code>arm64</code>. The log shows the invite link.</p></div>
+      <div class="card"><h3>Create a bot</h3><p>In the <a href="https://discord.com/developers/applications">Discord Developer Portal</a>, create an application, copy the bot's token, and <a href="https://github.com/VR0EM/fleetsound#run-the-bot">invite it to your server</a>.</p></div>
+      <div class="card"><h3>Configure</h3><p>In <code>.env</code>, set the mode to <code>production</code> and fill in the token and your server id. That is all it needs.</p></div>
+      <div class="card"><h3>Start</h3><p>Run it with Docker on any machine, <code>amd64</code> or <code>arm64</code>. Then join a voice channel and type <code>/play</code>.</p></div>
     </div>
 <pre><span class="c"># needs Docker</span>
 git clone https://github.com/VR0EM/fleetsound.git && cd fleetsound
 cp .env.example .env   <span class="c"># FLEETSOUND_MODE=production, DISCORD_BOT_TOKEN, DISCORD_GUILD_ID</span>
+mkdir -p data &amp;&amp; sudo chown 1000 data   <span class="c"># Linux only: FleetSound saves here as uid 1000</span>
 docker compose up -d</pre>
     <p class="lead" style="margin:28px 0 0; max-width:none; text-align:left; font-size:1rem">Want to look around first? <code>npm start</code> runs a simulation with made-up songs, without Discord. Spotify Connect, Discord sign-in and every setting are in the <a href="https://github.com/VR0EM/fleetsound#readme">README</a>.</p>
   </section>
