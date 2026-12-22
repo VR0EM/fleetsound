@@ -57,13 +57,18 @@ function recapText(recap) {
   const dj = recap.topDj ? ` Top DJ: ${recap.topDj.name} (${recap.topDj.count}).` : '';
   const repeat = recap.onRepeat ? ` On repeat: ${recap.onRepeat.title} (${recap.onRepeat.count}×).` : '';
   const skips = recap.skipped ? ` Skipped: ${recap.skipped}.` : '';
-  return `${head}: ${recap.songs} ${recap.songs === 1 ? 'song' : 'songs'}, ${formatTime(recap.seconds)}.${dj}${repeat}${skips}`;
+  return `${head}: ${songs(recap.songs)}, ${formatTime(recap.seconds)}.${dj}${repeat}${skips}`;
 }
 
 /** Markdown-safe text: a title like "Song [Remix](x)" must not become a link of its own. */
 export const escapeMarkdown = (text) => String(text).replace(/[\\[\]()*_~`|>]/g, '\\$&');
-const trackLink = (t) =>
-  /^https?:\/\/[^\s)]+$/.test(t.sourceUrl ?? '') ? `[${escapeMarkdown(t.title)}](${t.sourceUrl})` : escapeMarkdown(t.title);
+/** A title as a link. In there Discord shows an escaped bracket with its backslash, so [ ] become ( ), which need none. */
+export const trackLink = (t) =>
+  /^https?:\/\/[^\s)]+$/.test(t.sourceUrl ?? '')
+    ? `[${String(t.title).replaceAll('[', '(').replaceAll(']', ')').replace(/[\\*_~`|>]/g, '\\$&')}](${t.sourceUrl})`
+    : escapeMarkdown(t.title);
+
+const songs = (count) => `${count} ${count === 1 ? 'song' : 'songs'}`;
 
 /**
  * Turns slash-command text into engine calls. Shared by the simulator and the live gateway.
@@ -170,16 +175,16 @@ export class DiscordAdapter {
     const setlist = shown.map((t, i) => `\`${i + 1}.\` ${escapeMarkdown(t.title)} · ${escapeMarkdown(t.artist)}`).join('\n');
     const more = recap.setlist.length > shown.length && session ? `\n…and ${recap.setlist.length - shown.length} more` : '';
     const fields = [];
-    if (recap.topDj) fields.push({ name: 'Top DJ', value: `${escapeMarkdown(recap.topDj.name)} · ${recap.topDj.count} ${recap.topDj.count === 1 ? 'song' : 'songs'}`, inline: true });
+    if (recap.topDj) fields.push({ name: 'Top DJ', value: `${escapeMarkdown(recap.topDj.name)} · ${songs(recap.topDj.count)}`, inline: true });
     if (recap.onRepeat) fields.push({ name: 'On repeat', value: `${escapeMarkdown(recap.onRepeat.title)} · ${recap.onRepeat.count}×`, inline: true });
     if (recap.skipped) {
       const quickest = recap.quickestSkip ? `\nquickest: ${escapeMarkdown(recap.quickestSkip.title)} after ${formatTime(recap.quickestSkip.played)}` : '';
-      fields.push({ name: 'Skipped', value: `${recap.skipped} ${recap.skipped === 1 ? 'song' : 'songs'}${quickest}`, inline: true });
+      fields.push({ name: 'Skipped', value: `${songs(recap.skipped)}${quickest}`, inline: true });
     }
     const where = session && recap.channel ? ` in ${escapeMarkdown(recap.channel)}` : '';
     return {
       title: session ? "That's a wrap" : 'This week on FleetSound',
-      description: `**${recap.songs} ${recap.songs === 1 ? 'song' : 'songs'} · ${formatTime(recap.seconds)}**${where}${setlist ? `\n\n${setlist}${more}` : ''}`,
+      description: `**${songs(recap.songs)} · ${formatTime(recap.seconds)}**${where}${setlist ? `\n\n${setlist}${more}` : ''}`,
       fields,
       footer: session ? '/recap shows the whole week' : 'The last seven days',
     };
@@ -284,7 +289,7 @@ export class DiscordAdapter {
 
       case '/clear': {
         const res = engine.clearQueue(user);
-        return { reply: res.removed ? `Cleared ${res.removed} songs from the queue.` : 'The queue was already empty.' };
+        return { reply: res.removed ? `Cleared ${songs(res.removed)} from the queue.` : 'The queue was already empty.' };
       }
 
       case '/autoplay': {
@@ -318,7 +323,7 @@ export class DiscordAdapter {
           card: {
             title: 'Queue',
             description: `${now}\n\n${next || 'Nothing up next.'}${state.queue.length > 10 ? `\n…and ${state.queue.length - 10} more` : ''}`,
-            footer: `${state.queue.length} songs · ${formatTime(total)} · ${LOOP_LABEL[state.loopMode]}`,
+            footer: `${songs(state.queue.length)} · ${formatTime(total)} · ${LOOP_LABEL[state.loopMode]}`,
           },
         };
       }
@@ -371,7 +376,7 @@ export class DiscordAdapter {
         const res = engine.enqueueSaved(picked, user, by.id);
         return {
           reply: `Queued ${res.added.length} of ${user}'s favourites.`,
-          card: { title: `${user}'s favourites`, description: `${res.added.length} songs, shuffled${saved.length > 50 ? ` (50 of ${saved.length})` : ''}.` },
+          card: { title: `${user}'s favourites`, description: `${songs(res.added.length)}, shuffled${saved.length > 50 ? ` (50 of ${saved.length})` : ''}.` },
         };
       }
 

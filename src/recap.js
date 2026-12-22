@@ -4,8 +4,8 @@
  * session's set to the 'recap' event. /recap sums up the last seven days.
  */
 
-const KEEP_MS = 30 * 24 * 3600 * 1000;
-const MAX_PLAYS = 3000;
+const KEEP_MS = 365 * 24 * 3600 * 1000;
+const MAX_PLAYS = 5000; // some 300 bytes each
 const MIN_PLAYED_S = 10; // shorter than this, it didn't really play
 const END_S = 10; // this close to its end, a song was played whole
 const MIN_SET = 3; // a session with fewer songs gets no recap
@@ -15,6 +15,17 @@ const isPlay = (p) =>
   typeof p?.title === 'string' && typeof p.by === 'string' && Number.isFinite(p.at) && Number.isFinite(p.played);
 
 const isWhole = (p) => p.duration > 0 && p.played >= p.duration - END_S;
+
+/** Its link, to play it again; and its cover, unless that follows from the link (see coverOf). */
+function sourceOf({ sourceUrl, thumbnail }) {
+  const link = /^https:\/\//.test(sourceUrl ?? '') && { sourceUrl };
+  return { ...link, ...(thumbnail && !videoId(sourceUrl) && { thumbnail }) };
+}
+
+const videoId = (url) => url?.match(/^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/)?.[1];
+
+/** The cover of a noted song: every YouTube video has one at a fixed address. */
+export const coverOf = (play) => play.thumbnail ?? (videoId(play.sourceUrl) && `https://i.ytimg.com/vi/${videoId(play.sourceUrl)}/mqdefault.jpg`);
 
 export class Diary {
   plays = [];
@@ -66,6 +77,8 @@ export class Diary {
       title: track.title,
       artist: track.artist || '',
       by: track.requestedBy || 'Someone',
+      ...(track.requesterId && { byId: track.requesterId }),
+      ...sourceOf(track),
       duration: track.duration || 0,
       at: this.now(),
       played: 0,

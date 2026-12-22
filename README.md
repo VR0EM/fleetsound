@@ -29,7 +29,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/remote-light.webp">
-    <img src="docs/assets/remote-dark.webp" alt="The FleetSound web remote: the cover with a live waveform, who is listening, and the queue">
+    <img src="docs/assets/remote-dark.webp" alt="The FleetSound web remote: search at the top, the cover with a live waveform, who is listening, and the queue">
   </picture>
 </p>
 
@@ -45,14 +45,15 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **The best sound Discord allows.** Opus at exactly your voice channel's bitrate.
 - **A web remote for everyone.** The cover, the queue and who is listening, with a waveform that moves with the music as it is played; drag it to jump through the song. FleetSound in no channel yet? One click brings it to yours.
 - **Undo.** Removed a song, or cleared the whole queue? One click (or Ctrl Z), within a minute, puts it back.
-- **Made for your phone too.** A small player stays in reach while you scroll through the queue.
+- **Made for your phone too.** It works like an app, with the pages at the bottom and a small player in reach on each of them; put it on your home screen if you like.
 - **Listen along from anywhere.** Not in voice, at work, on your phone? Tap the headphones in the web remote and hear the same music in the browser, with the song on your lock screen. Behind the same Discord sign-in.
-- **A soundboard for your friends.** Drop an audio clip on the web remote and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel, and the soundboard has its own volume.
+- **A soundboard for your friends.** Drop an audio clip on the web remote, keep the part you like, give it an emoji, and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel, and the soundboard has its own volume.
 - **Your own entrance.** Pick a sound as your intro, and it plays when you join the voice channel.
 - **The party doesn't stop.** Autoplay keeps going with related songs when the queue runs out; *take turns* plays everyone's first song before anyone's second, so one playlist can't take over the night.
 - **Lyrics that follow along.** The line being sung lights up in the web remote; tap a line to jump there.
-- **Suggestions as you type.** `/play` and the web remote's search suggest your favourites and recent songs first, then YouTube's own searches.
+- **Search and choose.** The web remote shows what YouTube finds, with covers and lengths, and the songs you played before on top. Add one, or play it next. While you type, there and with `/play`, your favourites and recent songs are suggested first.
 - **Favourites.** Heart a song (or `/like` it), and `/favorites` queues yours, shuffled. The web remote lists them, to queue or remove one by one.
+- **Play last night again.** *Played* lists what played, evening by evening, for a year. Queue a whole evening again, without the songs that were skipped.
 - **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week.
 - **Stays up.** When Discord's voice server or your network drops out, FleetSound comes back by itself and the song goes on. The queue, volume and settings survive restarts and updates.
 - **Respects your channels.** A voice channel someone can't see in Discord stays hidden from them in the web remote too.
@@ -62,12 +63,12 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/phone.webp" alt="The web remote on a phone, in dark and light, with the small player at the bottom of the queue"></td>
+    <td width="50%"><img src="docs/assets/phone.webp" alt="The web remote on a phone: the player and the next songs in dark, search results with the small player in light"></td>
     <td width="50%"><img src="docs/assets/discord.webp" alt="The now-playing panel in a Discord channel, with buttons"></td>
   </tr>
   <tr>
     <td><img src="docs/assets/lyrics.webp" alt="Synced lyrics in the web remote, the current line lit"></td>
-    <td><img src="docs/assets/sounds.webp" alt="The soundboard in the web remote, with your own intro sound"></td>
+    <td><img src="docs/assets/sounds.webp" alt="The soundboard in the web remote: coloured pads with an emoji, the most used first"></td>
   </tr>
 </table>
 
@@ -128,7 +129,7 @@ Compose pulls the prebuilt image for `amd64` or `arm64`; with local changes, `do
 
 <p align="center"><img src="docs/assets/spotify.webp" width="640" alt="Picking FleetSound as a Spotify Connect device; the voice channel listens along"></p>
 
-1. On first start, the web remote (*System* tab) shows a pairing link and code. Open it and approve; the login is kept, so this happens once.
+1. On first start, the web remote (*Settings*, at the top) shows a pairing link and code. Open it and approve; the login is kept, so this happens once.
 2. Bring FleetSound into a voice channel (`/join`), pick *FleetSound* under *Connect to a device* in the Spotify app, and press play.
 3. To let friends add songs, start a **Jam** in the Spotify app while it plays on FleetSound.
 
@@ -218,7 +219,7 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 
 **Live streams?** Not supported. Searches skip them, and songs over two hours, which keeps memory in check.
 
-**Songs won't play?** YouTube sometimes refuses a server for a while. After three refused songs in a row FleetSound stops and keeps the queue; try *play* again later, or give it a `cookies.txt` (see *Better sound*). The log in the *System* tab says what YouTube answered.
+**Songs won't play?** YouTube sometimes refuses a server for a while. After three refused songs in a row FleetSound stops and keeps the queue; try *play* again later, or give it a `cookies.txt` (see *Better sound*). The log in *Settings* says what YouTube answered.
 
 **Is this allowed?** Streaming YouTube with `yt-dlp` and running an unofficial Spotify client are against the terms of service of YouTube and Spotify, and public music bots built this way have been shut down. FleetSound is meant for a private server among friends; you are responsible for how you use it.
 

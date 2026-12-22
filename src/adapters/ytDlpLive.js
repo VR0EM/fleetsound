@@ -50,6 +50,7 @@ const INFO_MAX = 8;
 // --max-downloads 1): the top hit for "lofi" is often a 24/7 livestream, which would
 // otherwise download forever into memory. Costs nothing extra for ordinary songs.
 export const SEARCH_DEPTH = 5;
+const SEARCH_RESULTS = 12; // for a list to choose from, in the Web UI
 export const PLAYABLE = '!is_live & duration <=? 7200';
 // Whatever a link turns into, yt-dlp only talks to YouTube: never to another site, or to
 // something on the network FleetSound runs in.
@@ -76,6 +77,18 @@ export function targetFor(input) {
   if (/^[\w-]+$/.test(list)) return `https://www.youtube.com/playlist?list=${list}`;
   throw new UserError('That YouTube link is not a video or a playlist.');
 }
+
+/** The playable videos in a flat listing (a playlist, a mix, a search), without looking each one up. */
+const songsIn = (listing) =>
+  (listing.entries ?? [])
+    .filter((e) => e.id && e.duration && e.duration <= MAX_TRACK_SECONDS && !e.live_status?.includes('live'))
+    .map((e) => ({
+      title: e.title,
+      artist: e.channel || e.uploader || 'YouTube',
+      duration: Math.round(e.duration),
+      thumbnail: e.thumbnails?.at(-1)?.url,
+      sourceUrl: `https://www.youtube.com/watch?v=${e.id}`,
+    }));
 
 /** Real yt-dlp: resolves queries to tracks, and streams a track's audio. */
 export class YtDlpLive {
@@ -174,22 +187,7 @@ export class YtDlpLive {
     const info = parseJson(
       await this.#ytDlp(['--flat-playlist', '--playlist-end', String(MAX_PLAYLIST_TRACKS), '--dump-single-json', '--', targetFor(url)], { filter: false })
     );
-    const tracks = (info.entries ?? [])
-      .filter((e) => e.id && e.duration && e.duration <= MAX_TRACK_SECONDS && !e.live_status?.includes('live'))
-      .map((e) =>
-        this.#track(
-          {
-            title: e.title,
-            artist: e.channel || e.uploader || 'YouTube',
-            duration: Math.round(e.duration),
-            thumbnail: e.thumbnails?.at(-1)?.url,
-            sourceUrl: `https://www.youtube.com/watch?v=${e.id}`,
-          },
-          requestedBy,
-          origin,
-          'best audio'
-        )
-      );
+    const tracks = songsIn(info).map((song) => this.#track(song, requestedBy, origin, 'best audio'));
     if (!tracks.length) throw new UserError('That playlist has no playable videos.');
     this.eventBus.log('yt-dlp', `Playlist "${info.title}": ${tracks.length} videos for ${requestedBy}.`, 'info');
     return tracks;
@@ -213,22 +211,15 @@ export class YtDlpLive {
       ],
       { timeout: 45_000, maxBuffer: 8 * 1024 * 1024 }
     );
-    return (parseJson(stdout).entries ?? [])
-      .filter((e) => e.id && e.id !== id && e.duration && e.duration <= MAX_TRACK_SECONDS && !e.live_status?.includes('live'))
-      .map((e) =>
-        this.#track(
-          {
-            title: e.title,
-            artist: e.channel || e.uploader || 'YouTube',
-            duration: Math.round(e.duration),
-            thumbnail: e.thumbnails?.at(-1)?.url,
-            sourceUrl: `https://www.youtube.com/watch?v=${e.id}`,
-          },
-          'Autoplay',
-          'autoplay',
-          'best audio'
-        )
-      );
+    return songsIn(parseJson(stdout))
+      .filter((song) => !song.sourceUrl.endsWith(id))
+      .map((song) => this.#track(song, 'Autoplay', 'autoplay', 'best audio'));
+  }
+
+  /** What YouTube finds for `query`, to choose from: one listing, no video is looked up. */
+  async search(query) {
+    const args = ['--flat-playlist', '--dump-single-json', '--', `ytsearch${SEARCH_RESULTS}:${query}`];
+    return songsIn(parseJson(await this.#ytDlp(args, { filter: false })));
   }
 
   /** One track for a search or video link, or an array of tracks for a playlist link. */

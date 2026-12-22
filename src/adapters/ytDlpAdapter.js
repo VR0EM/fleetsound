@@ -125,6 +125,15 @@ export class YtDlpAdapter {
     };
   }
 
+  /** The made-up catalog as search results: what matches first, then the rest, as YouTube always finds something. */
+  async search(query) {
+    const words = query.toLowerCase().split(/\s+/);
+    const matches = ({ title, artist, keywords }) => words.filter((w) => `${title} ${artist} ${keywords.join(' ')}`.toLowerCase().includes(w)).length;
+    return [...SAMPLE_CATALOG]
+      .sort((a, b) => matches(b) - matches(a))
+      .map(({ title, artist, duration, cover }) => ({ title, artist, duration, thumbnail: `/covers/${cover}.svg` }));
+  }
+
   /** Songs "related" to `seed`: the rest of the made-up catalog, in a random order. */
   async related(seed) {
     return SAMPLE_CATALOG.filter((item) => item.title !== seed.title)

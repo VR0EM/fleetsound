@@ -121,6 +121,12 @@ export function soundButtons(names) {
   return rows;
 }
 
+const PANEL_RIGHTS = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
+
+/** Where the panel goes after someone used FleetSound; `current` is where it is now. */
+export const panelChannel = ({ appPermissions, channel, member }, current) =>
+  appPermissions?.has(PANEL_RIGHTS) === false ? current ?? member?.voice?.channel ?? null : channel;
+
 /** What changes the panel; everything else (like the clock) is left alone. */
 export function panelKey(state) {
   const t = state.currentTrack;
@@ -205,6 +211,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
 
   // --- now-playing panel -----------------------------------------------------------
   const panel = { channel: null, message: null, trackId: null, key: '', timer: null, busy: false, warned: false };
+
+  /** The panel goes where FleetSound is used; where it can't post (a private channel, say), it stays or goes to the voice channel's chat. */
+  function follow(interaction) {
+    panel.channel = panelChannel(interaction, panel.channel);
+  }
 
   /** One render at a time; changes that arrive meanwhile get one more render after it. */
   async function renderPanel() {
@@ -380,7 +391,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       return interaction.deferUpdate();
     }
 
-    panel.channel = interaction.channel;
+    follow(interaction);
     const text = action === 'toggle' ? (engine.isPlaying ? '/pause' : '/resume') : `/${action}`;
     const res = await discord.handleCommand(member.displayName, text, member.id, admins.has(member));
     if (!res.ok) return interaction.reply({ content: res.reply, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
@@ -421,7 +432,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     const refusal = voiceRefusal(name, memberChannel);
     if (refusal) return ephemeral(refusal);
 
-    panel.channel = interaction.channel;
+    follow(interaction);
     /** Refusals and mistakes are only shown to whoever made them. */
     const refuse = async (description) => {
       await interaction.deleteReply().catch(() => {});

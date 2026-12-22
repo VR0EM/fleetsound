@@ -5,7 +5,7 @@ import { EventBus } from '../src/core/eventBus.js';
 import { AudioEngine } from '../src/core/audioEngine.js';
 import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
 import { SpotifyAdapter } from '../src/adapters/spotifyAdapter.js';
-import { DiscordAdapter, formatTime, parseTime, progressBar } from '../src/adapters/discordAdapter.js';
+import { DiscordAdapter, formatTime, parseTime, progressBar, trackLink } from '../src/adapters/discordAdapter.js';
 import { panelButtons, panelKey, toEmbed } from '../src/adapters/discordGateway.js';
 
 function setup() {
@@ -23,6 +23,13 @@ describe('Commands', () => {
   const fill = async () => {
     for (const q of ['lofi', 'synthwave', 'house', 'tavern']) await engine.enqueue(q, 'Sam');
   };
+
+  it('a title in a link shows without backslashes, and stays one link', () => {
+    const link = (title) => trackLink({ title, sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk' });
+    assert.equal(link('Song [Live] (2007)'), '[Song (Live) (2007)](https://www.youtube.com/watch?v=abcdefghijk)');
+    assert.equal(link('x](https://evil.example) *b*'), '[x)(https://evil.example) \\*b\\*](https://www.youtube.com/watch?v=abcdefghijk)');
+    assert.equal(trackLink({ title: 'Song [Live]' }), 'Song \\[Live\\]');
+  });
 
   it('/loop cycles off → song → queue → off, or takes a mode', async () => {
     ({ engine, discord } = setup());
@@ -66,6 +73,9 @@ describe('Commands', () => {
     assert.equal((await run('/remove 9')).ok, false);
     assert.equal((await run('/remove two')).ok, false);
     assert.equal((await run('/clear')).reply, 'Cleared 2 songs from the queue.');
+    await engine.enqueue('lofi', 'Sam');
+    assert.match((await run('/queue')).card.footer, /^1 song ·/);
+    assert.equal((await run('/clear')).reply, 'Cleared 1 song from the queue.');
     assert.equal(engine.queue.length, 0);
   });
 

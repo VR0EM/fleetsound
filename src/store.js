@@ -47,7 +47,7 @@ export function keepState(source, eventBus, path, { delayMs = 5000 } = {}) {
   }
 
   const unsubscribe = eventBus.subscribe((event) => {
-    if ((event === 'state' || event === 'profiles') && !timer) timer = setTimeout(save, delayMs);
+    if (['state', 'profiles', 'sound', 'sounds'].includes(event) && !timer) timer = setTimeout(save, delayMs);
   });
 
   return {

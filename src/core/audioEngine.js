@@ -320,21 +320,22 @@ export class AudioEngine {
     return this.#queueUp(addedTracks, requestedBy, requesterId);
   }
 
-  /** Songs already known (favourites): queued as they are, without looking them up again. */
-  enqueueSaved(saved, requestedBy, requesterId = null) {
+  /** Songs already known (favourites, search results): queued as they are, without looking them up again. `next`: they play first. */
+  enqueueSaved(saved, requestedBy, requesterId = null, { next = false } = {}) {
     if (!this.voiceChannel.connected) {
       if (this.output.live) throw new UserError(NOT_IN_VOICE);
       this.joinVoice();
     }
-    return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy, requesterId);
+    return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy, requesterId, next);
   }
 
-  #queueUp(addedTracks, requestedBy, requesterId) {
+  #queueUp(addedTracks, requestedBy, requesterId, next = false) {
     if (this.activeSource === 'IDLE') this.#refused = []; // a new start: what would not play before stays gone
     for (const track of addedTracks) {
       if (requesterId) track.requesterId = requesterId;
       this.#add(track);
     }
+    if (next) this.#playNext(addedTracks);
 
     if (this.activeSource === 'SPOTIFY_CONNECT' && !this.isPlaying && this.handoverPolicy !== 'strict_lock') {
       // Spotify is paused: nothing to interrupt, so the queue starts.
@@ -704,6 +705,17 @@ export class AudioEngine {
     const people = this.queue.slice(0, this.queue.findLastIndex((t) => t.requestedBy !== AUTOPLAY) + 1);
     const index = this.fairQueue ? fairIndex(people, track.requestedBy, this.currentTrack) : people.length;
     this.queue.splice(index, 0, track);
+  }
+
+  /** Songs just added go first. When people take turns: only before the other songs of whoever asked. */
+  #playNext(tracks) {
+    const rest = this.queue.filter((t) => !tracks.includes(t));
+    if (!this.fairQueue) this.queue = [...tracks, ...rest];
+    else {
+      const mine = (t) => t.requestedBy === tracks[0].requestedBy;
+      const own = [...tracks, ...rest.filter(mine)];
+      this.queue = this.queue.map((t) => (mine(t) ? own.shift() : t));
+    }
   }
 
   /**

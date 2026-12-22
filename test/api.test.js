@@ -95,7 +95,7 @@ describe('HTTP API', () => {
     assert.equal((await ctx.post('/api/sounds/play', { name: 'nope' })).status, 400);
     assert.equal((await ctx.post('/api/sounds/remove', { name: 'bruh' }).then((r) => r.json())).ok, true);
     const state = await fetch(`${ctx.base}/api/state`).then((r) => r.json());
-    assert.ok(!state.sounds.includes('bruh'));
+    assert.ok(!state.sounds.some((s) => s.name === 'bruh'));
   });
 
   it('keeps files out of shared caches, and answers an unchanged file with 304', async () => {

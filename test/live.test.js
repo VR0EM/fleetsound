@@ -9,8 +9,9 @@ import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
 import { SpotifyLive, parseEmbed, spotifyRef } from '../src/adapters/spotifyLive.js';
 import { targetFor } from '../src/adapters/ytDlpLive.js';
 import { PassThrough } from 'node:stream';
+import { PermissionsBitField } from 'discord.js';
 import { bufferReady, ffmpegArgs } from '../src/adapters/voiceOutput.js';
-import { COMMANDS, bringTo, seesChannel } from '../src/adapters/discordGateway.js';
+import { COMMANDS, bringTo, panelChannel, seesChannel } from '../src/adapters/discordGateway.js';
 
 /** Records what the engine asks of a real voice output. */
 function fakeOutput() {
@@ -234,6 +235,15 @@ describe('Live adapter helpers', () => {
     assert.deepEqual(await bringTo(lounge, { current: lounge, join }), { ok: true, channel: 'lounge' });
     assert.deepEqual(joined, ['lounge'], 'already there: nothing to do');
     await assert.rejects(bringTo(lounge, { current: null, join: async () => { throw new Error('Could not connect to voice channel lounge.'); } }), { name: 'UserError', message: /Could not connect to voice channel lounge. Is FleetSound allowed/ });
+  });
+
+  it('puts the panel where it is used, unless it can not post there', () => {
+    const used = (...rights) => ({ channel: 'private', member: { voice: { channel: 'lounge' } }, appPermissions: new PermissionsBitField(rights) });
+    const all = ['ViewChannel', 'SendMessages', 'EmbedLinks'];
+    assert.equal(panelChannel(used(...all), 'music'), 'private');
+    assert.equal(panelChannel(used('SendMessages'), 'music'), 'music', 'stays');
+    assert.equal(panelChannel(used(), null), 'lounge', "the voice channel's own chat");
+    assert.equal(panelChannel({ channel: 'private' }, 'music'), 'private', 'Discord did not say');
   });
 
   it('shows a voice channel to who is in it and who Discord shows it to', () => {

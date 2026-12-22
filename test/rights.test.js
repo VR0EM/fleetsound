@@ -268,6 +268,12 @@ test('two uploads of one name at once: the second does not replace the first', a
     assert.equal(fs.readFileSync(library.path('wow'), 'utf8'), 'first');
     await library.add('wow', Buffer.from('admin'), { replace: true });
     assert.equal(fs.readFileSync(library.path('wow'), 'utf8'), 'admin');
+    // The chosen part: ffmpeg is told where it starts and how long it is, 15 seconds at most.
+    fs.writeFileSync(ffmpegPath, '#!/bin/sh\nfor a; do out="$a"; done\necho "$@" > "$out"\n');
+    await library.add('part', Buffer.from('x'), { start: 2.5, length: 4 });
+    assert.match(fs.readFileSync(library.path('part'), 'utf8'), /-ss 2\.5 -i \S+.* -t 4 /);
+    await library.add('long', Buffer.from('x'), { length: 60 });
+    assert.match(fs.readFileSync(library.path('long'), 'utf8'), /-ss 0 -i \S+.* -t 15 /);
   } finally {
     fs.rmSync(dir, { recursive: true });
   }

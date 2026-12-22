@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0 (2026-12-22)
+
+A new web remote.
+
+- **On a phone it works like an app.** The pages are in a bar at the bottom, the player and the next songs fit on one screen, and a small player stays in reach on the other pages. You can also put FleetSound on your home screen (*Add to Home Screen*).
+- **On a large screen** the cover, the lyrics and the queue grow with the window.
+- **Search and choose.** The search field is at the top of every page. It shows what YouTube finds, with covers and lengths, and what you played before on top. Add a song, or play it next. A pasted link still goes straight into the queue.
+- **Sounds are big coloured pads** with an emoji, the most used first; keys 1 to 9 play the first nine. You see who pressed one. Adding a sound now lets you hear it, choose which part to keep and give it an emoji; *Edit* changes the emoji later.
+- **Played:** what played, evening by evening, and who picked it. Play a whole evening again, without the songs that were skipped. History is now kept for a year instead of 30 days, and everyone who can sign in can see it.
+- **Who is listening:** press the pictures at the top for the names, and how many songs each has waiting.
+- **Settings** has your theme and intro for everyone; what was under *System* is below that, for admins.
+- **In Discord:** titles in links no longer show backslashes, and used in a private channel FleetSound can't post in, its now-playing panel goes to the voice channel's chat.
+- **Smaller things:** suggestions no longer show the same song twice; a heart beside every song; when the queue will be done; ↑ and ↓ for the volume (admins); bigger lyrics; keyboard shortcuts above the list of commands.
+
 ## 1.3.2 (2026-12-22)
 
 - **Autoplay keeps going.** It fell silent when someone removed its pick, YouTube refused it, or one lookup failed; now it takes the next one it found, or looks again. After a restart it no longer picks what just played.

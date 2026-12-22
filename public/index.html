@@ -1,10 +1,13 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-mode="loading">
+<html lang="en" data-theme="dark" data-mode="loading" data-tab="queue">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#14171c" />
   <title>FleetSound</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icons/180.png" />
+  <link rel="manifest" href="/app.webmanifest" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -25,8 +28,30 @@
         <span class="brand-name">FleetSound</span>
       </div>
 
+      <form class="inline-form" id="webQueueForm" role="search">
+        <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </svg>
+        <input
+          type="text"
+          id="webQueueInput"
+          enterkeyhint="search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="suggestList"
+          aria-label="Search a song, or paste a YouTube or Spotify link"
+          placeholder="Search, or paste a link"
+          autocomplete="off"
+        />
+        <kbd class="key-hint" aria-hidden="true">/</kbd>
+        <button type="submit" class="btn-subtle">Search</button>
+        <ul class="suggest-list" id="suggestList" role="listbox" aria-label="Suggestions" hidden></ul>
+      </form>
+
       <div class="topbar-right">
-        <button class="status-pill" id="voiceIndicator" type="button" title="Voice channel status">
+        <button class="status-pill" id="voiceIndicator" type="button" popovertarget="who">
           <svg class="status-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5 6 9H3v6h3l5 4V5z" />
             <path class="status-waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
@@ -50,6 +75,14 @@
           </svg>
           <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+            <circle cx="16" cy="7" r="2.6" />
+            <circle cx="8" cy="17" r="2.6" />
           </svg>
         </button>
 
@@ -170,48 +203,37 @@
 
     </section>
 
-    <!-- RIGHT COLUMN: WORKSPACE TABS (QUEUE / SOUNDS / FAVOURITES / SYSTEM) -->
+    <!-- THE PAGES: tabs above them, or a bar at the bottom of a phone -->
     <section class="panel-column" aria-label="Controls">
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" role="tablist" aria-label="Pages">
         <button class="tab active" role="tab" aria-selected="true" data-tab="queue" type="button">
-          Queue <span class="tab-count" id="queueCount">0</span>
+          <svg class="tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>
+          <span class="tab-label"><span class="wide-only">Queue</span><span class="phone-only">Playing</span> <span class="tab-count" id="queueCount">0</span></span>
+        </button>
+        <button class="tab phone-only" role="tab" aria-selected="false" data-tab="search" type="button">
+          <svg class="tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+          <span class="tab-label">Search</span>
         </button>
         <button class="tab" role="tab" aria-selected="false" data-tab="sounds" type="button">
-          Sounds <span class="tab-count" id="soundCount">0</span>
+          <svg class="tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" /></svg>
+          <span class="tab-label">Sounds <span class="tab-count" id="soundCount">0</span></span>
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="favourites" id="favouritesTab" type="button" hidden>
-          Favourites
+        <button class="tab" role="tab" aria-selected="false" data-tab="played" type="button">
+          <svg class="tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+          <span class="tab-label">Played</span>
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="favourites" id="favouritesTab" hidden type="button">
+          <svg class="tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7.5-4.4-7.5-10.1A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6C19.5 15.6 12 20 12 20z" /></svg>
+          <span class="tab-label">Favourites</span>
         </button>
         <button class="tab" role="tab" aria-selected="false" data-tab="discord" data-sim-only type="button">
-          Discord
-        </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="system" data-admin-only type="button">
-          System
+          <svg class="tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14v10H10l-5 4z" /></svg>
+          <span class="tab-label">Discord</span>
         </button>
       </nav>
 
       <!-- QUEUE -->
       <div class="tab-view active" id="view-queue" role="tabpanel">
-        <form class="inline-form" id="webQueueForm">
-          <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            type="text"
-            id="webQueueInput"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded="false"
-            aria-controls="suggestList"
-            aria-label="Search a track, YouTube link or Spotify link"
-            placeholder="Search, or paste a link"
-            autocomplete="off"
-          />
-          <button type="submit" class="btn-subtle">Add</button>
-          <ul class="suggest-list" id="suggestList" role="listbox" aria-label="Suggestions" hidden></ul>
-        </form>
-
         <ul class="queue-list" id="queueList"></ul>
         <div class="queue-modes">
           <button type="button" class="mode-btn" id="fairBtn" aria-pressed="false" title="Everyone's first song before anyone's second">
@@ -225,19 +247,21 @@
         </div>
       </div>
 
+      <!-- SEARCH: songs to choose from -->
+      <div class="tab-view" id="view-search" role="tabpanel">
+        <ul class="queue-list" id="searchList"></ul>
+      </div>
+
       <!-- SOUNDBOARD -->
       <div class="tab-view" id="view-sounds" role="tabpanel">
         <div class="inline-form">
-          <input type="text" id="soundName" maxlength="32" aria-label="Find a sound, or name a new one" placeholder="Find a sound, or name a new one" autocomplete="off" />
+          <input type="text" id="soundName" maxlength="32" aria-label="Find a sound" placeholder="Find a sound" autocomplete="off" />
           <input type="file" id="soundFile" accept="audio/*,video/*" hidden />
+          <button type="button" class="btn-subtle" id="soundEditBtn" aria-pressed="false" data-admin-only>Edit</button>
           <button type="button" class="btn-subtle" id="soundAdd">Add file</button>
         </div>
         <div class="sound-grid" id="soundGrid"></div>
         <div class="sound-footer">
-          <label class="intro-pick" id="introPick" hidden>
-            Your intro
-            <select id="introSelect" aria-label="The sound that plays when you join voice"></select>
-          </label>
           <div class="volume-row sound-volume" data-admin-only title="The soundboard's own volume, apart from the music's">
             <label class="field-label" for="soundVolume">Sounds</label>
             <input type="range" id="soundVolume" min="0" max="200" step="5" value="100" aria-label="Soundboard volume" />
@@ -245,6 +269,11 @@
           </div>
           <button type="button" class="btn-subtle" id="soundStop">Stop sounds</button>
         </div>
+      </div>
+
+      <!-- WHAT PLAYED, EVENING BY EVENING -->
+      <div class="tab-view" id="view-played" role="tabpanel">
+        <ul class="queue-list" id="playedList"></ul>
       </div>
 
       <!-- YOUR FAVOURITES -->
@@ -287,9 +316,31 @@
         </form>
       </div>
 
-      <!-- SYSTEM (SPOTIFY CONNECT, HANDOVER, COOKIES, LOG) -->
-      <div class="tab-view" id="view-system" role="tabpanel">
+      <!-- SETTINGS: yours, and below them the ones for admins (SPOTIFY CONNECT, HANDOVER, COOKIES, LOG) -->
+      <div class="tab-view" id="view-settings" role="tabpanel" aria-label="Settings">
+        <h2 class="view-title">Settings</h2>
         <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Theme</div>
+              <div class="setting-desc">On this device.</div>
+            </div>
+            <div class="segmented" id="themeSegmented">
+              <button class="seg-btn" data-theme-pick="dark" type="button">Dark</button>
+              <button class="seg-btn" data-theme-pick="light" type="button">Light</button>
+            </div>
+          </div>
+          <div class="setting-row" id="introPick" hidden>
+            <div class="setting-info">
+              <div class="setting-title">Your intro</div>
+              <div class="setting-desc">The sound that plays when you join voice.</div>
+            </div>
+            <select id="introSelect" aria-label="The sound that plays when you join voice"></select>
+          </div>
+        </div>
+
+        <h2 class="view-title" data-admin-only>For admins</h2>
+        <div class="settings-list" data-admin-only>
           <div class="setting-row" id="spotifyRow">
             <div class="setting-info">
               <div class="setting-title">Spotify Connect</div>
@@ -347,13 +398,16 @@
           </div>
         </div>
 
-        <div class="log-section">
+        <div class="log-section" data-admin-only>
           <div class="log-header">Log <span class="log-version" id="version"></span></div>
           <div class="log-feed" id="logFeed"></div>
         </div>
       </div>
     </section>
   </main>
+
+  <!-- Who is listening -->
+  <div class="who" id="who" popover></div>
 
   <!-- One line for every message, and a small player for when the big one is out of view -->
   <div class="dock" id="dock">
@@ -376,21 +430,52 @@
     </div>
   </div>
 
+  <!-- A sound: a new one from a file, or the emoji of one there is -->
+  <dialog class="help sound-dialog" id="soundDialog" aria-labelledby="soundDialogTitle">
+    <form method="dialog" id="soundForm">
+      <header>
+        <h2 id="soundDialogTitle">New sound</h2>
+        <button class="icon-btn" type="button" id="soundCancel" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </header>
+      <div class="cut" id="cut">
+        <canvas id="cutWave" width="864" height="176" aria-hidden="true"></canvas>
+        <div class="cut-part" id="cutPart" aria-hidden="true"></div>
+        <input type="range" id="cutStart" min="0" step="0.05" aria-label="Start" />
+        <input type="range" id="cutEnd" min="0" step="0.05" aria-label="End" />
+      </div>
+      <div class="cut-line" id="cutLine"><button class="btn-outline" id="cutPlay" type="button">Play</button><span id="cutText"></span></div>
+      <p class="cut-note" id="cutNote" hidden>This browser can't show the file. The first 15 seconds are used.</p>
+      <p class="cut-note" id="soundError" role="alert"></p>
+      <div class="sound-fields">
+        <label>Emoji <input type="text" id="soundEmoji" maxlength="16" autocomplete="off" placeholder="🔊" /></label>
+        <label>Name <input type="text" id="soundTitle" maxlength="32" autocomplete="off" required /></label>
+      </div>
+      <footer>
+        <button class="btn-ghost" id="soundRemove" type="button">Remove</button>
+        <button class="btn-solid" id="soundSave" type="submit">Add</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog class="help" id="help" aria-labelledby="helpTitle">
     <form method="dialog">
-      <h2 id="helpTitle">Commands in Discord</h2>
+      <h2 id="helpTitle">Keys on this page</h2>
       <button class="icon-btn" type="submit" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
       </button>
     </form>
-    <dl id="commandList"></dl>
-    <h2>Keys on this page</h2>
     <dl>
       <dt>Space</dt><dd>Play or pause</dd>
       <dt>← →</dt><dd>Ten seconds back or ahead</dd>
+      <dt data-admin-only>↑ ↓</dt><dd data-admin-only>Louder or softer</dd>
       <dt>/</dt><dd>Search a song</dd>
+      <dt>1 – 9</dt><dd>Play one of the first nine sounds, while you see them</dd>
       <dt>Ctrl Z</dt><dd>Put back what you just removed</dd>
     </dl>
+    <h2>Commands in Discord</h2>
+    <dl id="commandList"></dl>
   </dialog>
 
   <script type="module" src="/app.js"></script>

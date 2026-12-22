@@ -35,6 +35,8 @@
   --glass-bg: rgba(24, 28, 34, 0.7);
   --glass-edge: rgba(255, 255, 255, 0.08);
   --glass-light: rgba(255, 255, 255, 0.07);
+  --pad: 38% 30%;
+  --pad-low: 30% 20%;
   --ambient: 0.3;
   --ambient-tone: brightness(0.6);
 }
@@ -57,6 +59,8 @@
   --glass-bg: rgba(255, 255, 255, 0.74);
   --glass-edge: rgba(255, 255, 255, 0.75);
   --glass-light: rgba(255, 255, 255, 0.9);
+  --pad: 62% 88%;
+  --pad-low: 48% 80%;
   --ambient: 0.14;
   --ambient-tone: brightness(1.1);
 }
@@ -158,7 +162,17 @@ input:focus-visible {
   gap: 16px;
 }
 
+/* The search field takes the room between the name and the channel. */
+#webQueueForm {
+  position: relative;
+  flex: 1;
+  min-width: 200px;
+  max-width: 520px;
+  height: 40px;
+}
+
 .brand {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -180,6 +194,7 @@ input:focus-visible {
 .topbar-right {
   display: flex;
   align-items: center;
+  min-width: 0; /* a long channel name gives way, not the buttons */
   gap: 14px;
   font-size: 0.82rem;
   color: var(--ink-secondary);
@@ -189,6 +204,7 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
   min-height: 36px;
   padding: 0;
   border: 0;
@@ -196,6 +212,13 @@ input:focus-visible {
   font: inherit;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+#voiceStatusText {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* In voice: a speaker with waves. Out of voice: the speaker crossed out, and dimmed. */
@@ -277,6 +300,11 @@ input:focus-visible {
   color: var(--ink);
 }
 
+.icon-btn[aria-pressed="true"]:not(#likeBtn, #listenBtn) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
 .icon-btn.active {
   color: var(--status-ok);
 }
@@ -306,11 +334,6 @@ input:focus-visible {
   }
   .workspace {
     grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
-    padding: 28px 16px 48px;
-  }
-  .panel-column {
-    padding: 20px;
   }
 }
 
@@ -332,16 +355,9 @@ input:focus-visible {
   }
   .topbar-right {
     gap: 4px;
-    min-width: 0;
   }
   .status-pill {
-    min-width: 0;
     margin-right: 6px;
-    white-space: nowrap;
-  }
-  #voiceStatusText {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 
@@ -395,13 +411,10 @@ input:focus-visible {
 /* One column: a lower stage, so the queue shows without scrolling. Lyrics get more room. */
 @media (max-width: 900px) {
   .stage {
-    --h: 256px;
+    --h: 236px;
     --from: 140px;
     --to: 80px;
     border-radius: 20px;
-  }
-  .stage.show-lyrics {
-    --h: 340px;
   }
 }
 
@@ -556,11 +569,6 @@ input:focus-visible {
 
 .stage.show-lyrics .waveform {
   height: 44px;
-}
-
-#lyricsBtn[aria-pressed="true"] {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 
 /* Track header: always room for two lines of title, so the buttons below never move */
@@ -768,12 +776,6 @@ input:focus-visible {
   scrollbar-width: none;
 }
 
-@media (max-width: 480px) {
-  .tab .tab-count {
-    display: none;
-  }
-}
-
 .tab {
   flex: none;
   position: relative;
@@ -838,10 +840,6 @@ input:focus-visible {
   transition: border-color 0.15s ease;
 }
 
-#webQueueForm {
-  position: relative;
-}
-
 .suggest-list {
   position: absolute;
   top: calc(100% + 6px);
@@ -880,10 +878,12 @@ input:focus-visible {
   color: var(--ink-tertiary);
 }
 
+/* Two lines if need be: suggestions often differ only at the end. */
 .suggest-label {
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .suggest-detail {
@@ -925,6 +925,14 @@ input:focus-visible {
   #introSelect {
     font-size: 16px;
   }
+  .seg-btn,
+  .btn-outline,
+  .btn-ghost,
+  .btn-subtle,
+  .queue-clear,
+  .mode-btn {
+    min-height: 38px;
+  }
 }
 
 .inline-form input:read-only {
@@ -932,6 +940,7 @@ input:focus-visible {
 }
 
 .inline-form input::placeholder {
+  text-overflow: ellipsis;
   color: var(--ink-tertiary);
 }
 
@@ -969,6 +978,33 @@ input:focus-visible {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-tertiary);
+}
+
+.view-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.queue-note {
+  padding: 10px 6px;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.queue-more {
+  padding: 18px 0 6px;
+  text-align: center;
+}
+
+/* An evening: who picked its songs */
+.evening-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 8px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
 }
 
 .queue-heading:first-child {
@@ -1029,6 +1065,11 @@ input:focus-visible {
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
+/* No cover: a note */
+span.queue-cover {
+  background: var(--surface-hover) center / 18px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a93a0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V6l10-2v12'/%3E%3Ccircle cx='6.5' cy='18' r='2.5'/%3E%3Ccircle cx='16.5' cy='16' r='2.5'/%3E%3C/svg%3E");
+}
+
 .queue-main {
   min-width: 0;
 }
@@ -1048,6 +1089,14 @@ input:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.queue-meta .face {
+  width: 18px;
+  height: 18px;
+  margin-right: 7px;
+  font-size: 0.56rem;
+  vertical-align: middle;
 }
 
 .queue-duration {
@@ -1080,6 +1129,24 @@ input:focus-visible {
 .row-icon-btn:hover {
   background: var(--surface-hover);
   color: var(--ink);
+}
+
+/* Room for the four buttons of a waiting song in every row, so the lengths line up here too */
+#queueList .queue-actions {
+  min-width: 118px;
+}
+
+/* With a mouse, a queue row shows its heart and "play next" when you point at it; a filled heart always. */
+@media (hover: hover) {
+  #queueList .heart:not([aria-pressed="true"]),
+  #searchList .heart:not([aria-pressed="true"]),
+  .to-top {
+    opacity: 0;
+  }
+  .queue-item:hover .row-icon-btn,
+  .queue-item:focus-within .row-icon-btn {
+    opacity: 1 !important;
+  }
 }
 
 .queue-empty {
@@ -1212,6 +1279,204 @@ input:focus-visible {
   color: var(--ink-secondary);
 }
 
+/* The window of a sound */
+.sound-dialog form {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr); /* as wide as the dialog, also without the waveform */
+}
+
+.sound-dialog header,
+.sound-dialog footer,
+.cut-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cut-line,
+.cut-note {
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cut-note:empty {
+  display: none;
+}
+
+#soundError {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The file as bars, with the chosen part lit between two handles. The bars start and end
+   half a handle from the edge, so a handle stands exactly at its moment. */
+.cut {
+  --handle: 14px;
+  position: relative;
+  height: 88px;
+  border-radius: 14px;
+  background: var(--bg);
+  touch-action: none;
+}
+
+.cut canvas {
+  display: block;
+  width: calc(100% - var(--handle));
+  height: 100%;
+  margin: 0 calc(var(--handle) / 2);
+}
+
+.cut-part {
+  position: absolute;
+  inset: 0 calc(var(--handle) / 2);
+  background: linear-gradient(to right, var(--bg) calc(var(--start, 0) * 100%), transparent 0 calc(var(--end, 1) * 100%), var(--bg) 0);
+  opacity: 0.72;
+}
+
+.cut input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  pointer-events: none; /* only the handles, as there are two sliders on top of each other */
+}
+
+.cut input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--handle);
+  height: 88px;
+  border: 4px solid var(--surface);
+  border-radius: 8px;
+  background: var(--ink);
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+
+.cut input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--handle);
+  height: 88px;
+  border: 4px solid var(--surface);
+  border-radius: 8px;
+  background: var(--ink);
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+
+.sound-fields {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.sound-fields label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.sound-fields input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.sound-fields input:disabled {
+  opacity: 0.6;
+}
+
+#soundEmoji {
+  text-align: center;
+}
+
+.btn-solid {
+  height: 40px;
+  margin-left: auto;
+  padding: 0 22px;
+  border: none;
+  border-radius: 999px;
+  background: var(--btn-solid-bg);
+  color: var(--btn-solid-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-solid:disabled {
+  opacity: 0.6;
+}
+
+/* Who is listening: opens under the channel's name */
+.who {
+  position: fixed;
+  inset: auto;
+  width: 280px;
+  max-height: 60dvh;
+  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.84rem;
+  box-shadow: 0 24px 48px -20px rgba(0, 0, 0, 0.55);
+}
+
+@supports not selector(:popover-open) {
+  .who {
+    display: none;
+  }
+}
+
+.who h2 {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.who ul {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  list-style: none;
+}
+
+.who li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.who-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who-songs,
+.who p {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.who p {
+  margin-top: 10px;
+}
+
 /* On a phone: what a command does goes under it. */
 @media (max-width: 480px) {
   .help dl {
@@ -1335,7 +1600,7 @@ input:focus-visible {
   text-decoration-color: var(--ink);
 }
 
-/* System Settings Tab */
+/* Settings */
 .settings-list {
   display: flex;
   flex-direction: column;
@@ -1611,62 +1876,91 @@ a:focus-visible,
 /* Soundboard */
 .sound-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 46%), 1fr));
   align-content: start;
-  gap: 8px;
+  gap: 10px;
+  padding: 4px; /* the ring around a playing pad */
 }
 
-.sound {
+.pad {
   position: relative;
-}
-
-.sound-btn {
-  width: 100%;
-  height: 52px;
-  padding: 0 30px 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--hairline);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 0.84rem;
-  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  min-height: 84px;
+  padding: 11px 13px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 16px;
+  background: linear-gradient(160deg, hsl(var(--hue) var(--pad)), hsl(var(--hue) var(--pad-low)));
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  transition: transform 0.1s ease, box-shadow 0.15s ease;
 }
 
-.sound-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--hairline-strong);
-}
-
-.sound-btn:active {
+.pad:active {
   transform: scale(0.97);
 }
 
-.sound-btn.playing {
-  border-color: var(--ink);
+.pad-emoji {
+  font-size: 1.3rem;
+  line-height: 1.2;
 }
 
-.sound-remove {
+.pad-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.pad .key-hint {
   position: absolute;
-  top: 50%;
-  right: 6px;
-  transform: translateY(-50%);
-  width: 22px;
-  height: 22px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-tertiary);
-  cursor: pointer;
+  top: 10px;
+  right: 10px;
 }
 
-.sound-remove:hover {
-  color: var(--ink);
+/* Someone just played it: their face on the pad */
+.pad.playing {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink);
+}
+
+.pad .face {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.editing .pad {
+  border-style: dashed;
+  border-color: var(--ink-secondary);
+}
+
+/* A key you can press, where there are keys */
+.key-hint {
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.68rem;
+  text-align: center;
+  color: var(--ink-secondary);
+}
+
+#webQueueForm:focus-within .key-hint {
+  display: none;
+}
+
+@media (hover: none) {
+  .key-hint {
+    display: none;
+  }
 }
 
 .sound-empty {
@@ -1735,24 +2029,15 @@ a:focus-visible,
   gap: 10px 14px;
 }
 
-.sound-footer .btn-subtle,
-.intro-pick {
+.sound-footer .btn-subtle {
   white-space: nowrap;
 }
 
-.intro-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-right: auto;
-  font-size: 0.8rem;
-  color: var(--ink-tertiary);
-}
-
 /* The browser's own select arrow sits against the edge: ours has room, like the buttons. */
-.intro-pick select {
+#introSelect {
   appearance: none;
-  height: 32px;
+  max-width: 100%;
+  height: 36px;
   padding: 0 34px 0 12px;
   border-radius: 8px;
   border: 1px solid var(--hairline);
@@ -1762,6 +2047,7 @@ a:focus-visible,
   background-position: right 12px center;
   color: var(--ink);
   font: inherit;
+  font-size: 0.84rem;
   cursor: pointer;
 }
 
@@ -1777,11 +2063,12 @@ a:focus-visible,
   min-width: 40px;
 }
 
-.intro-pick select:hover {
+#introSelect:hover {
   border-color: var(--hairline-strong);
 }
 
-#likeBtn[aria-pressed="true"] svg {
+#likeBtn[aria-pressed="true"] svg,
+.heart[aria-pressed="true"] svg {
   fill: currentColor;
 }
 
@@ -1907,11 +2194,8 @@ a:focus-visible,
 
 /* Room for the dock below the page; while typing on a phone it makes room for the keyboard. */
 @media (max-width: 900px) {
-  .workspace {
-    padding-bottom: 110px;
-  }
   .queue-item {
-    scroll-margin: 70px 0 90px; /* clear of the top bar and the dock */
+    scroll-margin: 70px 0 150px; /* clear of the top bar, the dock and the tabs */
   }
   body:has(.inline-form input:focus) .dock-song {
     display: none;
@@ -1923,9 +2207,6 @@ a:focus-visible,
 
 /* A phone: the title gets the width, and the length moves down beside the artist. */
 @media (max-width: 480px) {
-  .panel-column {
-    padding: 18px 14px 20px;
-  }
   .queue-item {
     grid-template-columns: 44px minmax(0, 1fr) auto auto;
     gap: 0 12px;
@@ -1952,13 +2233,19 @@ a:focus-visible,
   .queue-item .queue-duration {
     grid-area: 2 / 3;
   }
-  .queue-item .queue-actions {
+  .queue-item .queue-actions,
+  #queueList .queue-actions {
     grid-area: 1 / 4 / 3;
     min-width: 0;
   }
   .row-icon-btn {
     width: 36px;
     height: 44px;
+  }
+  /* Few buttons on a small screen: drag a song up to play it next, the heart is on the player. */
+  #queueList :is(.heart, .to-top),
+  #searchList .heart {
+    display: none;
   }
 }
 
@@ -1970,10 +2257,129 @@ a:focus-visible,
   }
 }
 
+/* A page comes in softly when it opens. */
+.tab-view.active {
+  animation: appear 0.22s ease;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-view.active {
+    animation: none;
+  }
+}
+
+/* One column: one page at a time, with the tabs as a bar at the bottom and the songs
+   straight on the page. (The panel can't be glass here: the bar would be fixed to it.) */
+@media (max-width: 900px) {
+  :root {
+    --nav: calc(62px + env(safe-area-inset-bottom));
+  }
+  .wide-only,
+  .tab-count,
+  #queueList .past {
+    display: none;
+  }
+  :root:not([data-tab="queue"]) .player-column {
+    display: none;
+  }
+  .workspace {
+    gap: 22px;
+    padding: 14px 16px calc(var(--nav) + 90px);
+  }
+  .player-column {
+    gap: 12px;
+  }
+  .panel-column {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .tabs {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 15;
+    justify-content: center;
+    gap: 0;
+    height: var(--nav);
+    margin: 0;
+    padding: 0 4px env(safe-area-inset-bottom);
+    border: 0;
+    border-top: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
+  }
+  .tab {
+    flex: 1 1 0;
+    max-width: 120px;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 0;
+    font-size: 0.68rem;
+  }
+  .tab.active::after {
+    display: none;
+  }
+  .dock {
+    bottom: calc(var(--nav) + 8px);
+  }
+  /* The lyrics take the screen: only the title and the buttons stay below them. */
+  .stage.show-lyrics {
+    --h: max(320px, calc(100dvh - var(--nav) - 290px));
+  }
+  .stage.show-lyrics .lyrics p {
+    font-size: 1.35rem;
+    margin-bottom: 16px;
+  }
+}
+
+/* A phone: the search field has the top bar to itself on its own page, and is not on the others. */
+@media (max-width: 700px) {
+  .topbar-inner {
+    height: 56px;
+  }
+  :root:not([data-tab="search"]) #webQueueForm,
+  :root[data-tab="search"] :is(.brand, .topbar-right),
+  #webQueueForm .btn-subtle {
+    display: none;
+  }
+  #webQueueForm {
+    max-width: none;
+    height: 44px;
+  }
+  .asker {
+    display: none;
+  }
+}
+
+/* On a touch screen the bar makes room for the keyboard. */
+@media (max-width: 900px) and (pointer: coarse) {
+  body:has(.inline-form input:focus) .tabs {
+    display: none;
+  }
+}
+
 /* Wide screens: the panel is exactly as tall as the player beside it, whichever tab
    is open (contain: size keeps its own content from setting the height); long lists
    scroll inside it. */
 @media (min-width: 901px) {
+  .phone-only,
+  .tab-icon {
+    display: none;
+  }
   .panel-column {
     align-self: stretch;
     contain: size;
@@ -1987,15 +2393,49 @@ a:focus-visible,
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-  }
-  .sound-grid {
     padding-right: 10px; /* room for the scrollbar */
   }
   .chat-feed {
     min-height: 0;
   }
-  #view-system {
+  #view-settings {
     overflow-y: auto;
     padding-right: 8px;
+  }
+}
+
+/* Larger screens: both columns grow with the window. The player as far as the height lets
+   it, so the page still fits, and everything else keeps its proportion to it. */
+@media (min-width: 1441px) {
+  :root {
+    --player: clamp(380px, min(380px + (100vw - 1440px) * 0.4, 100dvh - 400px), 640px);
+    --page: calc(112px + var(--player) * 2.6526); /* 1120px at its smallest */
+  }
+  .topbar-inner,
+  .workspace {
+    max-width: var(--page);
+  }
+  #webQueueForm {
+    max-width: calc(var(--player) * 1.368);
+  }
+  .workspace {
+    grid-template-columns: var(--player) minmax(0, 1fr);
+  }
+  .stage {
+    --h: var(--player);
+    --from: calc(var(--player) * 0.2 + 94px);
+    --to: calc(var(--player) * 0.2 + 24px);
+  }
+  .waveform {
+    height: calc(var(--player) * 0.2);
+  }
+  .wave-bar {
+    width: calc(var(--player) / 127);
+  }
+  .lyrics p {
+    font-size: calc(var(--player) * 0.0442);
+  }
+  .track-title {
+    font-size: clamp(1.25rem, var(--player) * 0.05, 1.6rem);
   }
 }

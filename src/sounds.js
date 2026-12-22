@@ -30,6 +30,15 @@ export function soundName(value) {
   return name;
 }
 
+/** One emoji, or null for none. */
+export function soundEmoji(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return null;
+  const one = text.length <= 32 && [...new Intl.Segmenter().segment(text)].length === 1;
+  if (!one || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(text)) throw new UserError('Pick one emoji.');
+  return text;
+}
+
 const taken = (name) => new AdminOnlyError(`There already is a sound called "${name}": pick another name. Only admins can replace it.`);
 
 /** Sounds as files in a folder. */
@@ -58,26 +67,26 @@ export class SoundLibrary {
     return this.#names.includes(name) ? path.join(this.dir, `${name}.ogg`) : null;
   }
 
-  /** `replace`: whether an existing sound of that name may be overwritten. */
-  async add(rawName, data, { replace = false } = {}) {
+  /** `replace`: whether an existing sound of that name may be overwritten. `start` and `length`: the part to keep, in seconds. */
+  async add(rawName, data, { replace = false, start = 0, length = MAX_SECONDS } = {}) {
     const name = soundName(rawName);
     if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
       throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
     }
     // One upload at a time: loudness normalising is heavy, and the music must not stutter.
-    const turn = this.#queue.then(() => this.#store(name, data, replace));
+    const turn = this.#queue.then(() => this.#store(name, data, { replace, start, length }));
     this.#queue = turn.catch(() => {});
     return turn;
   }
 
-  async #store(name, data, replace) {
+  async #store(name, data, { replace, start, length }) {
     if (!replace && this.#names.includes(name)) throw taken(name); // here, so two uploads at once can't both pass
     const tag = crypto.randomUUID(); // never the files of another upload
     const upload = path.join(this.dir, `.upload-${tag}`);
     const out = path.join(this.dir, `.${tag}.ogg`);
     try {
       await fs.promises.writeFile(upload, data); // not blocking the audio while 5 MB is written
-      await this.#transcode(upload, out);
+      await this.#transcode(upload, out, { start, length });
       await fs.promises.rename(out, path.join(this.dir, `${name}.ogg`));
     } finally {
       await fs.promises.rm(upload, { force: true });
@@ -95,10 +104,10 @@ export class SoundLibrary {
     return true;
   }
 
-  #transcode(input, output) {
+  #transcode(input, output, { start, length }) {
     const args = [
       '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-format_whitelist', UPLOAD_FORMATS,
-      '-i', input, '-t', String(MAX_SECONDS), '-vn',
+      '-ss', String(start), '-i', input, '-t', String(Math.min(length, MAX_SECONDS)), '-vn',
       '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', '-ac', '2',
       '-c:a', 'libopus', '-b:a', '128k', output,
     ];
@@ -146,6 +155,7 @@ export class SimSoundLibrary {
 export class Soundboard {
   #lastPlay = new Map(); // person → time
   #lastIntro = new Map(); // person → time
+  #about = new Map(); // name → { emoji, plays }
 
   constructor({ library, output = null, engine, eventBus, profiles = null, now = Date.now }) {
     this.library = library;
@@ -160,6 +170,35 @@ export class Soundboard {
     return this.library.list();
   }
 
+  /** Every sound with its emoji and how often it was played, for the Web UI. */
+  board() {
+    return this.list().map((name) => ({ name, emoji: null, plays: 0, ...this.#about.get(name) }));
+  }
+
+  restore(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    for (const [name, about] of Object.entries(saved)) {
+      this.#about.set(name, { emoji: typeof about?.emoji === 'string' ? about.emoji : null, plays: Number.isFinite(about?.plays) ? about.plays : 0 });
+    }
+  }
+
+  persistent() {
+    return Object.fromEntries(this.#about);
+  }
+
+  #note(name, change) {
+    this.#about.set(name, { emoji: null, plays: 0, ...this.#about.get(name), ...change });
+  }
+
+  setEmoji(rawName, emoji, by) {
+    const name = soundName(rawName);
+    if (!this.library.path(name)) throw new UserError(`There is no sound called "${name}".`);
+    this.#note(name, { emoji: soundEmoji(emoji) });
+    this.eventBus.log('sounds', `${by} changed the emoji of "${name}".`, 'info');
+    this.eventBus.emit('sounds', this.board());
+    return { ok: true, name };
+  }
+
   play(rawName, by) {
     const name = soundName(rawName);
     const file = this.library.path(name);
@@ -169,6 +208,7 @@ export class Soundboard {
     if (this.now() - last < COOLDOWN_MS) throw new UserError('Easy: one sound a second.');
     this.#lastPlay.set(by, this.now());
     this.output?.playSound(file);
+    this.#note(name, { plays: (this.#about.get(name)?.plays ?? 0) + 1 });
     this.eventBus.log('sounds', `${by} played "${name}".`, 'info');
     this.eventBus.emit('sound', { name, by });
     return { ok: true, name };
@@ -204,10 +244,12 @@ export class Soundboard {
     return { ok: true };
   }
 
-  async add(rawName, data, by, options) {
+  async add(rawName, data, by, { emoji = null, ...options } = {}) {
+    const picture = soundEmoji(emoji);
     const name = await this.library.add(rawName, data, options);
+    if (picture) this.#note(name, { emoji: picture });
     this.eventBus.log('sounds', `${by} added the sound "${name}".`, 'success');
-    this.eventBus.emit('sounds', this.list());
+    this.eventBus.emit('sounds', this.board());
     return { ok: true, name };
   }
 
@@ -215,8 +257,9 @@ export class Soundboard {
     const name = soundName(rawName);
     if (!this.library.remove(name)) return { ok: false, reason: `There is no sound called "${name}".` };
     this.profiles?.forgetSound(name);
+    this.#about.delete(name);
     this.eventBus.log('sounds', `${by} removed the sound "${name}".`, 'warn');
-    this.eventBus.emit('sounds', this.list());
+    this.eventBus.emit('sounds', this.board());
     return { ok: true };
   }
 }

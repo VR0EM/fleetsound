@@ -1,5 +1,4 @@
 import { plain } from './core/titles.js';
-import { songKey } from './profiles.js';
 
 /**
  * Suggestions while someone types a search, for the Web UI and /play in Discord: first
@@ -34,27 +33,32 @@ export class Suggestions {
    * their favourites and what played lately.
    */
   async for(query, person) {
+    const known = this.known(query, person);
+    // A YouTube search that just names a known song adds nothing.
+    const names = new Set(known.flatMap(({ song: { title, artist } }) => [title, `${artist} ${title}`, `${title} ${artist}`].map(plain)));
+    const searches = plain(query) ? (await this.#youtube(query.trim())).filter((s) => !names.has(plain(s))) : [];
+    return [
+      ...known.map(({ song, kind }) => ({ label: song.title, detail: song.artist || '', value: valueFor(song), kind })),
+      ...searches.slice(0, SEARCHES).map((s) => ({ label: s, detail: '', value: s, kind: 'search' })),
+    ];
+  }
+
+  /** Songs FleetSound knows that match `query`, `person`'s favourites first: { song, kind }, at most `limit`. */
+  known(query, person, limit = KNOWN) {
     const words = plain(query).split(' ').filter(Boolean);
     const matches = (t) => {
       const text = ` ${plain(`${t.title} ${t.artist}`)} `;
       return words.every((w) => text.includes(` ${w}`)); // every word, as the start of a word
     };
-    const seen = new Set();
-    const names = new Set(); // a YouTube search that just names a known song adds nothing
-    const known = [];
-    const add = (t, kind) => {
-      const key = songKey(t);
-      if (known.length >= KNOWN || seen.has(key) || !t.title || !matches(t)) return;
-      seen.add(key);
-      known.push({ label: t.title, detail: t.artist || '', value: valueFor(t), kind });
-      for (const name of [t.title, `${t.artist} ${t.title}`, `${t.title} ${t.artist}`]) names.add(plain(name));
+    const found = new Map(); // by name: each song once, also when its link was only kept in one place
+    const add = (song, kind) => {
+      const name = `${song.artist}|${song.title}`.toLowerCase();
+      if (found.size < limit && song.title && !found.has(name) && matches(song)) found.set(name, { song, kind });
     };
     for (const t of [...(this.profiles?.favorites(person) ?? [])].reverse()) add(t, 'favorite');
     for (const t of [...this.engine.history].reverse()) add(t, 'recent');
     for (const t of [...(this.diary?.plays ?? [])].reverse()) add(t, 'recent');
-
-    const searches = words.length ? (await this.#youtube(query.trim())).filter((s) => !names.has(plain(s))) : [];
-    return [...known, ...searches.slice(0, SEARCHES).map((s) => ({ label: s, detail: '', value: s, kind: 'search' }))];
+    return [...found.values()];
   }
 
   async #youtube(query) {

@@ -88,11 +88,11 @@ The queue (with an interrupted song and its position first), volume, repeat mode
 
 ## Recaps
 
-`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, who asked, how long it played, whether it was skipped). On repeat, every time counts; a song that was interrupted and goes on later stays one play. When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up seven days. Plays are kept for 30 days, at most 3000, in the same state file.
+`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, link, who asked, how long it played, whether it was skipped; the cover follows from a YouTube link). On repeat, every time counts; a song that was interrupted and goes on later stays one play. When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up seven days. Plays are kept for a year, at most 5000, in the same state file. The web remote's *Played* page lists them per evening (`/api/played`, 100 at a time) and can queue an evening again without what was skipped.
 
 ## Soundboard
 
-`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to 15 seconds and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
+`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to the part chosen in the browser, 15 seconds at most, and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. The emoji of each sound and how often it was played (the most used come first) are in the state file. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
 
 ## The queue: turns and autoplay
 
@@ -101,6 +101,14 @@ Two switches in the engine, saved with the queue. *Take turns* places a new song
 ## Intros and favourites
 
 `src/profiles.js` keeps, per person (by Discord user id, so a new nickname loses nothing), an intro sound and up to 500 favourite songs, in the state file. A nickname never opens a profile: everyone picks their own, someone else's id included. The engine announces newcomers to the voice channel as `arrived` events (not who is there when FleetSound joins), and the soundboard plays their intro, at most once a minute each. A favourite is saved with its link, title, artist and length, so `/favorites` queues it without a new lookup.
+
+## Search
+
+`src/search.js` asks YouTube for twelve results as one flat listing (`ytsearch12:`), so a search costs one request and no video is looked up. Answers are remembered for half an hour. The page names a song only by its key (its link, or artist and title); the server queues it from what it knows itself: the queue, your favourites, the diary or a recent search. So a page can't make FleetSound open an address of its own choosing.
+
+## The web remote's layout
+
+Up to 900 pixels wide the web remote shows one page at a time, with the tabs as a bar at the bottom; from 901 the player stands beside the tabs, and from 1441 both grow with the window, as far as its height allows (`--player` in `public/styles.css`). It can be installed as an app: the manifest and icons are the only files served without a sign-in, as phones ask for them without one.
 
 ## Lyrics
 

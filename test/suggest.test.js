@@ -34,6 +34,12 @@ test('known songs come first, favourites before recent ones, then YouTube\'s sea
   assert.equal(items[1].value, 'The Stranglers Golden Brown');
 });
 
+test('a song played before its link was kept is the same song', async () => {
+  const { suggestions, profiles } = setup({ online: false });
+  profiles.toggleFavorite('Sam', song('Golden Brown', 'The Stranglers', 'https://www.youtube.com/watch?v=lmnopqrstuv'));
+  assert.deepEqual((await suggestions.for('golden brown', 'Sam')).map((i) => [i.kind, i.value]), [['favorite', 'https://www.youtube.com/watch?v=lmnopqrstuv']]);
+});
+
 test('every word must start a word of the title or artist', async () => {
   const { suggestions } = setup({ online: false });
   assert.deepEqual((await suggestions.for('rain pap', 'Sam')).map((i) => i.label), ['Rain on the Window']);
