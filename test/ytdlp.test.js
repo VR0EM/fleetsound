@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { EventBus } from '../src/core/eventBus.js';
-import { YtDlpLive, isYouTubePlaylist } from '../src/adapters/ytDlpLive.js';
+import { YtDlpLive, isSongFor, isYouTubePlaylist } from '../src/adapters/ytDlpLive.js';
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-'));
 
@@ -32,5 +32,59 @@ describe('yt-dlp streaming', () => {
     assert.equal(fs.readFileSync(counter, 'utf8').trim().split('\n').length, 2);
     assert.match(eventBus.logs.find((l) => l.level === 'warn').message, /403.*retrying "Song"/);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('the song itself, from YouTube Music', () => {
+  /** A yt-dlp that logs its last argument and runs `body` (sh), with $last as that argument. */
+  function fakeYtDlp(body) {
+    const dir = tmpDir();
+    const fake = path.join(dir, 'yt-dlp');
+    fs.writeFileSync(fake, `#!/bin/sh\nfor last; do :; done\necho "$last" >> "${dir}/asked"\n${body}\n`, { mode: 0o755 });
+    return { ytDlp: new YtDlpLive(new EventBus(), path.join(dir, 'none'), fake), asked: () => fs.readFileSync(`${dir}/asked`, 'utf8').trim().split('\n') };
+  }
+  const read = async (source) => {
+    let out = '';
+    for await (const chunk of source.stdout) out += chunk;
+    return out;
+  };
+  const MUSIC = 'https://music.youtube.com/search?q=Band%20Hit#songs';
+  const track = { title: 'Hit', duration: 200, sourceUrl: 'ytsearch5:Band Hit' };
+
+  it('knows when a song is what someone asked for', () => {
+    const song = { title: 'Candy Shop (feat. Olivia)', artist: '50 Cent, Olivia' };
+    for (const query of ['50 cent candy shop', 'Candy Shop', 'candy shop 50 Cent official audio']) assert.equal(isSongFor(query, song), true, query);
+    for (const query of ['50 cent candy shop live', '50 cent candy shop remix', 'candy', 'shop lofi', '']) assert.equal(isSongFor(query, song), false, query);
+    assert.equal(isSongFor('beyonce im alone', { title: 'I’m Alone', artist: 'Beyoncé' }), true);
+    assert.equal(isSongFor('lofi chill beats', { title: 'Lofi Rain Chill Beats for Sleep', artist: 'Zyra Music' }), false);
+  });
+
+  it('plays a song from Spotify from there, and a video only when it is not there', async () => {
+    const found = fakeYtDlp('case "$last" in *music*) printf song; exit 101;; *) printf video;; esac');
+    assert.equal(await read(found.ytDlp.stream(track)), 'song');
+    assert.deepEqual(found.asked(), [MUSIC]);
+
+    const missing = fakeYtDlp('case "$last" in *music*) exit 0;; *) printf video;; esac');
+    assert.equal(await read(missing.ytDlp.stream(track)), 'video');
+    assert.deepEqual(missing.asked(), [MUSIC, 'ytsearch5:Band Hit']);
+  });
+
+  it('asks once more when YouTube refuses it, and leaves a link as it is', async () => {
+    const refused = fakeYtDlp('case "$last" in *music*) exit 1;; *) printf video;; esac');
+    assert.equal(await read(refused.ytDlp.stream(track)), 'video');
+    assert.deepEqual(refused.asked(), [MUSIC, MUSIC, 'ytsearch5:Band Hit']);
+
+    const link = fakeYtDlp('printf video');
+    await read(link.ytDlp.stream({ ...track, sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk' }));
+    assert.deepEqual(link.asked(), ['https://www.youtube.com/watch?v=abcdefghijk']);
+  });
+
+  it('searches there first for /play, and only for text', async () => {
+    const json = (title, id) => JSON.stringify({ title, artist: 'Band', duration: 200, webpage_url: `https://www.youtube.com/watch?v=${id}` });
+    const yt = fakeYtDlp(`case "$last" in *music*) echo '${json('Hit', 'song')}'; exit 101;; *) echo '${json('Band - Hit (Video)', 'video')}';; esac`);
+    assert.equal((await yt.ytDlp.resolveQuery('band hit', 'Sam')).title, 'Hit');
+    assert.equal((await yt.ytDlp.resolveQuery('band hit live', 'Sam')).title, 'Band - Hit (Video)');
+    assert.equal((await yt.ytDlp.resolveQuery('https://youtu.be/abcdefghijk', 'Sam')).title, 'Band - Hit (Video)');
+    assert.equal(yt.asked().filter((a) => a.includes('music')).length, 2);
   });
 });

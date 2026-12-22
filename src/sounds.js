@@ -71,16 +71,21 @@ export class SoundLibrary {
   /** `replace`: whether an existing sound of that name may be overwritten. `start` and `length`: the part to keep, in seconds. */
   async add(rawName, data, { replace = false, start = 0, length = MAX_SECONDS } = {}) {
     const name = soundName(rawName);
-    if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
-      throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
-    }
+    this.#needRoom(name);
     // One upload at a time: loudness normalising is heavy, and the music must not stutter.
     const turn = this.#queue.then(() => this.#store(name, data, { replace, start, length }));
     this.#queue = turn.catch(() => {});
     return turn;
   }
 
+  #needRoom(name) {
+    if (!this.#names.includes(name) && this.#names.length >= MAX_SOUNDS) {
+      throw new UserError(`The soundboard is full (${MAX_SOUNDS} sounds): remove one first.`);
+    }
+  }
+
   async #store(name, data, { replace, start, length }) {
+    this.#needRoom(name); // again, now that it is this one's turn: others may have filled it meanwhile
     if (!replace && this.#names.includes(name)) throw taken(name); // here, so two uploads at once can't both pass
     const tag = crypto.randomUUID(); // never the files of another upload
     const upload = path.join(this.dir, `.upload-${tag}`);
@@ -236,9 +241,9 @@ export class Soundboard {
     if (this.now() - (this.#lastIntro.get(key) ?? 0) < ENTRANCE_COOLDOWN_MS[which]) return;
     this.#lastIntro.set(key, this.now());
     this.output?.playSound(file);
-    const by = who?.name ?? who;
-    this.eventBus.log('sounds', `${by} ${which === 'intro' ? 'joined' : 'left'}: "${name}".`, 'info');
-    this.eventBus.emit('sound', { name, by });
+    // Who came or went is only for those who may see the voice channel (`entrance`, see app.js), so not for the log.
+    this.eventBus.log('sounds', `${which === 'intro' ? 'An intro' : 'A goodbye'} played: "${name}".`, 'info');
+    this.eventBus.emit('sound', { name, by: who?.name ?? who, entrance: true });
   }
 
   stop(by) {

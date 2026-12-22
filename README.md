@@ -39,7 +39,7 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 
 ## Highlights
 
-- **Plays what people paste.** YouTube searches, videos and playlists. A Spotify link works too: FleetSound reads the titles and plays the songs from YouTube, so nobody needs a Spotify account.
+- **Plays what people paste.** YouTube searches, videos and playlists. A Spotify link works too: FleetSound reads the titles and plays the songs from YouTube, so nobody needs a Spotify account. Name an artist and a song, and you get the studio version rather than the music video.
 - **No gaps, instant skips.** The next song is always preloaded, and seeking is instant.
 - **The best sound Discord allows.** Opus at exactly your voice channel's bitrate.
 - **A web remote for everyone.** The cover, the queue and who is listening, with a waveform that moves with the music as it is played; drag it to jump through the song. FleetSound in no channel yet? One click brings it to yours.

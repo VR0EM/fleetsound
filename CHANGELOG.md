@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0 (2026-12-22)
+
+The song itself instead of its video, and a tighter door.
+
+- **The song itself, not its video.** A Spotify link, or a search that names the artist and the song, now plays the studio version from YouTube Music when it is there, instead of a music video with an intro or a story around it. Vaguer searches, live versions and remixes go to YouTube as before, and a pasted YouTube link plays exactly that video.
+- **Removed from the server is out of the web remote** within a couple of minutes, open pages and listening along included, instead of when the sign-in ran out (up to a week).
+- **A hidden voice channel stays hidden** when someone's intro or goodbye plays, in the log and in the session's recap, too.
+- **One person can't overload the bot.** At most three songs are looked up at once and three sounds uploaded; a short line waits, and after that FleetSound says it is busy.
+- **100 sounds is 100 sounds,** also when many are uploaded at the same moment.
+
 ## 1.6.0 (2026-12-22)
 
 The Spotify speaker is gone; Spotify links stay.

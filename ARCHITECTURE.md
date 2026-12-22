@@ -51,7 +51,7 @@ The engine is in one of two states, its `activeSource`:
 
 ## Spotify and YouTube links
 
-Spotify tracks, albums and playlists are read from Spotify's public embed pages (title, artist, duration, cover) and searched on YouTube only when their turn comes, so a long playlist queues at once. YouTube playlists come from `yt-dlp --flat-playlist`. Both are capped at 100 songs. Nobody's Spotify account is involved.
+Spotify tracks, albums and playlists are read from Spotify's public embed pages (title, artist, duration, cover) and searched on YouTube only when their turn comes, so a long playlist queues at once. YouTube playlists come from `yt-dlp --flat-playlist`. Both are capped at 100 songs. A song from Spotify is looked for on YouTube Music first, by its length (within five seconds), and among all videos only when it is not there: the first video for a song is often a clip with an intro or a story. A typed search does the same when what YouTube Music finds has every word of it (`isSongFor()` in `src/adapters/ytDlpLive.js`). Every lookup is a `yt-dlp` process of about 50 MB, so three run at once, twenty wait, and the rest is refused (`src/core/gate.js`). Nobody's Spotify account is involved.
 
 Up to 1.5 FleetSound was also a Spotify Connect speaker, through go-librespot. Spotify refuses the audio keys for such speakers on more and more accounts: songs then race by without a sound. The only way around that is breaking its copy protection, so the speaker was taken out.
 
@@ -59,7 +59,7 @@ Up to 1.5 FleetSound was also a Spotify Connect speaker, through go-librespot. S
 
 `src/auth.js` has three modes:
 
-- **Discord sign-in** (`DISCORD_CLIENT_SECRET` and `PUBLIC_URL`): OAuth2 with only the `identify` scope. The bot then looks the user up in its own server, so only members get in and their actions carry their server nickname. The session is an HMAC-signed cookie valid for seven days; the server keeps no session store.
+- **Discord sign-in** (`DISCORD_CLIENT_SECRET` and `PUBLIC_URL`): OAuth2 with only the `identify` scope. The bot then looks the user up in its own server, so only members get in and their actions carry their server nickname. The session is an HMAC-signed cookie valid for seven days; the server keeps no session store. Every request, and every open page or listen stream each 25 seconds, also checks that its member is still in the server; Discord is asked at most once a minute per person, and when it does not answer the last answer stands.
 - **A shared token** (`ACCESS_TOKEN`): opened once as `/?token=…`, remembered in a cookie, or sent as a Bearer token by scripts. It also works next to Discord sign-in.
 - **Open**, on a private network.
 
@@ -87,7 +87,7 @@ The secret queue is a view, not a gap in the data: `veiled()` in the engine take
 
 ## Soundboard
 
-`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to the part chosen in the browser, 15 seconds at most, and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. *Clip song* fetches the last half minute of the playing song as an MP3 (`/api/clip`, cut from what is downloaded already) and opens it in the same form. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. The emoji of each sound and how often it was played (the most used come first) are in the state file. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
+`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`, 100 at most. Three uploads are taken at a time, since each waits in memory. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to the part chosen in the browser, 15 seconds at most, and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. *Clip song* fetches the last half minute of the playing song as an MP3 (`/api/clip`, cut from what is downloaded already) and opens it in the same form. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. The emoji of each sound and how often it was played (the most used come first) are in the state file. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
 
 ## The queue: turns and autoplay
 

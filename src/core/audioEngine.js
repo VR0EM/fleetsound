@@ -214,7 +214,8 @@ export class AudioEngine {
       this.voiceChannel.listeners = ['You (Admin)'];
     }
     this.autoDisconnectCountdown = null;
-    this.eventBus.log('discord', `Connected to voice channel ${channelName}.`, 'success');
+    // Not which one: some who read the log may not see that channel in Discord.
+    this.eventBus.log('discord', 'Connected to a voice channel.', 'success');
     this.#broadcast();
     return { ok: true };
   }

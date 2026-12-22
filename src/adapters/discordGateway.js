@@ -206,7 +206,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   /** Joins a voice channel; the engine counts as in it at once, so a song can be looked up meanwhile. */
   async function joinChannel(channel) {
     // Discord never answers a bot that may not connect; asking anyway would cost the channel it is in.
-    if (!channel.joinable) throw new UserError(`FleetSound cannot join ${channel.name}: it is full, or FleetSound is not allowed to connect there.`);
+    if (!channel.joinable) throw new UserError('FleetSound cannot join your voice channel: it is full, or FleetSound is not allowed to connect there.');
     const joining = output.connect(channel).then(syncListeners, (err) => {
       // Not when another join took over meanwhile: that one stands.
       if (!output.connectedChannelId) engine.leaveVoice('Could not join');
@@ -292,7 +292,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     } catch (err) {
       // Usually missing channel permissions (Discord codes 50001 and 50013).
       const hint = [50001, 50013].includes(err.code)
-        ? `give FleetSound "View Channel", "Send Messages" and "Embed Links" in #${panel.channel?.name ?? 'this channel'}`
+        ? 'give FleetSound "View Channel", "Send Messages" and "Embed Links" in the channel where you use it'
         : err.message;
       if (!panel.warned) eventBus.log('discord', `Could not post the now-playing panel: ${hint}.`, 'warn');
       panel.warned = true;
@@ -302,7 +302,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   eventBus.subscribe((event, state) => {
     if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 250);
     // When FleetSound leaves, the session's set; and when a song would not play, that it didn't.
-    if (event === 'recap') post(toEmbed(discord.recapCard(state)));
+    // Not in which voice channel that was: some who read along may not see it.
+    if (event === 'recap') post(toEmbed(discord.recapCard({ ...state, channel: null })));
     if (event === 'milestone') post(toEmbed(discord.milestoneCard(state)));
     if (event === 'features' && client.isReady()) listCommands().catch((err) => eventBus.log('discord', `Could not update the slash commands: ${err.message}`, 'warn'));
     if (event === 'notice') post(toEmbed({ description: escapeMarkdown(state.text) }, { error: true }));
@@ -311,7 +312,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   /** A card in the channel where FleetSound was last used, silently. */
   async function post(embed) {
     await panel.channel?.send({ embeds: [embed], allowedMentions: NO_MENTIONS, flags: MessageFlags.SuppressNotifications })
-      .catch((err) => eventBus.log('discord', `Could not post in #${panel.channel.name}: ${err.message}`, 'warn'));
+      .catch((err) => eventBus.log('discord', `Could not post in the channel where FleetSound was used: ${err.message}`, 'warn'));
   }
 
   const admins = new Admins({
@@ -350,6 +351,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
           return member && { id: member.id, name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
         },
         isAdmin: (userId) => admins.check(userId),
+        isMember: (userId) => admins.isMember(userId),
         meet: (userId) => admins.check(userId), // so their roles, which sees() goes by, are of this minute
         sees: (userId) => {
           const channel = client.channels.cache.get(output.connectedChannelId);
@@ -488,7 +490,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       }
 
       const [res] = await Promise.all([
-        name === 'join' ? { ok: true, reply: `Joined ${memberChannel.name}.` } : discord.handleCommand(member.displayName, commandText(interaction), member.id, admins.has(member)),
+        name === 'join' ? { ok: true, reply: `Joined <#${memberChannel.id}>.` } : discord.handleCommand(member.displayName, commandText(interaction), member.id, admins.has(member)),
         joining,
         deferring,
       ]);

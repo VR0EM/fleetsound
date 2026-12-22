@@ -26,7 +26,7 @@ it('a move is one join: still connecting until the new channel is ready, and a r
   assert.equal(output.connecting, true);
   const started = Date.now();
   const third = output.connect(channel('3')); // someone else asks meanwhile
-  await assert.rejects(second, /channel 2/);
+  await assert.rejects(second, /Could not connect/);
   assert.ok(Date.now() - started < 1000, 'not after the whole 20 s');
   assert.equal(output.connecting, true, 'the newer join goes on');
   assert.equal(output.connectedChannelId, '3');

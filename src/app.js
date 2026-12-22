@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { EventBus } from './core/eventBus.js';
 import { AdminOnlyError, UserError } from './core/errors.js';
+import { Gate } from './core/gate.js';
 import { AudioEngine, shuffled, veiled } from './core/audioEngine.js';
 import { YtDlpAdapter } from './adapters/ytDlpAdapter.js';
 import { playlistBehind } from './adapters/ytDlpLive.js';
@@ -27,6 +28,8 @@ import { Suggestions } from './suggest.js';
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 export const VERSION = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY_BYTES = 64 * 1024;
+// An upload waits in memory (up to 5 MB) until it is a sound: only a few at a time.
+const UPLOADS_AT_ONCE = 3;
 const PLAYS_PER_PAGE = 100;
 // A stalled SSE client (a sleeping laptop, a dead proxy) is dropped before its buffer grows.
 const SSE_MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -235,6 +238,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   const broadcast = output?.broadcast ?? null;
   const startedAt = Date.now();
   const sseClients = new Set();
+  const uploads = new Gate(UPLOADS_AT_ONCE, 0, 'Other sounds are still being added. Try again in a moment.');
   /**
    * The engine's state as `viewer` may see it. A voice channel that Discord hides from
    * someone stays hidden here too, with who is in it. With the secret queue on, so does
@@ -259,6 +263,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
         const sees = auth.seesVoice(viewer);
         message = once(`${viewer.admin} ${sees} ${payload.secret ? `${viewer.id} ${viewer.name}` : ''}`, () => stateFor(viewer, payload, sees));
       } else if (event === 'profiles') message = line(ownProfiles(viewer)); // each their own
+      else if (event === 'sound' && payload.entrance && !auth.seesVoice(viewer)) continue; // it says who is in a channel hidden from them
       else if (SHARED_EVENTS.has(event) || (event === 'log' && viewer.admin)) message = once('', () => payload);
       else continue;
       if (res.writableLength > SSE_MAX_BUFFERED_BYTES) res.destroy();
@@ -565,9 +570,14 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     send('snapshot', snapshot(viewer));
 
     // Comment lines keep reverse proxies from closing an idle stream. Meanwhile, someone who
-    // became an admin, or no longer is one, gets the page that goes with it.
+    // became an admin, or no longer is one, gets the page that goes with it, and who was
+    // removed from the server is sent away.
     const heartbeat = setInterval(async () => {
       res.write(': ping\n\n');
+      if (!(await auth.stillWelcome(viewer))) {
+        cleanup();
+        return res.end();
+      }
       await auth.meet(viewer);
       const admin = await auth.isAdmin(viewer);
       if (admin === viewer.admin || !sseClients.has(client)) return;
@@ -638,7 +648,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       // A phone asks for these without its sign-in, when someone puts FleetSound on the home screen.
       if (/^\/(app\.webmanifest|icons\/\d+\.png)$/.test(pathname)) return await serveStatic(req, res, pathname);
       const viewer = auth.viewer(req, url);
-      if (!viewer) return auth.refuse(res, pathname);
+      if (!viewer || !(await auth.stillWelcome(viewer))) return auth.refuse(res, pathname);
       viewer.admin = await auth.isAdmin(viewer);
 
       if (req.method === 'GET' && pathname === '/api/events') return await openEventStream(req, res, viewer);
@@ -648,6 +658,9 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       }
       if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/listen') {
         if (!broadcast) return sendJson(res, 404, { ok: false, error: 'Listening along needs the live bot.' });
+        // It plays for hours: like the page itself, not for someone who was removed meanwhile.
+        const check = setInterval(async () => (await auth.stillWelcome(viewer)) || res.destroy(), sseHeartbeatMs);
+        res.on('close', () => clearInterval(check));
         return broadcast.attach(req, res);
       }
 
@@ -730,7 +743,8 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
         const name = text(asked('name'), 'name', { max: 40 });
         const seconds = (field, fallback, max) => Math.max(0, Math.min(max, number(Number(asked(field) ?? fallback), field)));
         const part = { start: seconds('start', 0, 3600), length: seconds('length', 15, 15) || 15, emoji: asked('emoji') };
-        return sendJson(res, 200, await soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI'), { replace: viewer.admin, ...part }));
+        const added = await uploads.run(async () => soundboard.add(name, await readUpload(req), actor(viewer, undefined, 'Web UI'), { replace: viewer.admin, ...part }));
+        return sendJson(res, 200, added);
       }
 
       const route = routes[`${req.method} ${pathname}`];

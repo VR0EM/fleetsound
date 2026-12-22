@@ -217,7 +217,7 @@ export class VoiceOutput {
     } catch {
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       if (this.#connection === connection) this.#connection = null;
-      throw new Error(`Could not connect to voice channel ${channel.name}.`);
+      throw new Error('Could not connect to the voice channel.'); // not which one: this also reaches the log
     } finally {
       clearTimeout(timer);
     }

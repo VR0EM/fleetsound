@@ -12,8 +12,8 @@ import crypto from 'node:crypto';
 const SESSION_COOKIE = 'fleetsound_session';
 const STATE_COOKIE = 'fleetsound_oauth';
 const TOKEN_COOKIE = 'fleetsound_token';
-// Short enough that someone who left the server loses access soon; signing in again
-// is a quick redirect, since Discord remembers the consent.
+// Signing in again is a quick redirect, since Discord remembers the consent. Who is removed
+// from the server is out within a minute or so, however long is left (see stillWelcome).
 const SESSION_SECONDS = 7 * 86400;
 const DISCORD = 'https://discord.com';
 
@@ -143,14 +143,19 @@ export function createAuth(config) {
     /**
      * Whether `viewer` may change settings, Spotify and the soundboard's sounds: the
      * access token and open access always may (that is the owner), a Discord member when
-     * ADMIN_ROLE is unset or they have that role. A sign-in from before ids were kept can't
-     * be checked: it may once that member signs in again.
+     * ADMIN_ROLE is unset or they have that role.
      */
     async isAdmin(viewer) {
       if (!viewer) return false;
       if (viewer.name === null || !config.adminRole) return true;
       if (!viewer.id || !bot?.isAdmin) return false;
       return bot.isAdmin(viewer.id).catch(() => false);
+    },
+
+    /** Whether `viewer` is still in the server; Discord is asked at most once a minute per person. */
+    async stillWelcome(viewer) {
+      if (!viewer.id || !bot?.isMember) return true;
+      return bot.isMember(viewer.id).catch(() => true);
     },
 
     /** Before the first seesVoice() of someone who just opened the Web UI. */
@@ -167,7 +172,8 @@ export function createAuth(config) {
     viewer(req, url) {
       if (discord) {
         const session = openSession(readCookie(req, SESSION_COOKIE), key);
-        if (session) return { id: session.id ?? null, name: session.name, avatar: session.avatar };
+        // One from before ids were kept can't be checked with Discord: they sign in again.
+        if (session?.id) return { id: session.id, name: session.name, avatar: session.avatar };
       }
       if (tokenGiven(req, url)) return { name: null };
       return discord || config.accessToken ? null : { name: null };
