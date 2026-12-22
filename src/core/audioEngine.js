@@ -1,13 +1,10 @@
 import { AdminOnlyError, UserError } from './errors.js';
 import { cleanTrack, plain, songName } from './titles.js';
 
-export const HANDOVER_POLICIES = ['queue_priority', 'spotify_priority', 'strict_lock'];
 export const LOOP_MODES = ['off', 'track', 'queue'];
 
 const NOT_IN_VOICE = 'FleetSound is not in a voice channel. Bring it to yours first, or use /join in Discord.';
 const MAX_HISTORY = 100;
-// After FleetSound pauses Spotify itself, a "playing" event already on its way is stale.
-const SPOTIFY_QUIET_MS = 3000;
 export const AUTOPLAY = 'Autoplay'; // who "requested" the songs autoplay picks
 // This many songs in a row that will not play: it is not the songs, so the queue waits.
 const GIVE_UP_AFTER = 3;
@@ -39,7 +36,7 @@ export function veiled(state, viewer = {}) {
   if (!state.secret) return state;
   const veil = (t) => {
     const own = t?.requesterId ? t.requesterId === viewer.id : t?.requestedBy === viewer.name;
-    if (!t || own || t.requestedBy === AUTOPLAY || t.origin === 'spotify_connect') return t;
+    if (!t || own || t.requestedBy === AUTOPLAY) return t;
     return { ...t, requestedBy: 'Secret', requesterId: null, secret: true };
   };
   return { ...state, currentTrack: veil(state.currentTrack), queue: state.queue.map(veil) };
@@ -63,7 +60,6 @@ const songKeys = (t) => [t.sourceUrl, songName(t)].filter(Boolean);
  * VoiceOutput (src/adapters/voiceOutput.js) with the same shape.
  *  - live:       true when a real stream decides when a track ends
  *  - play():     start `track` at `offset` seconds (also to seek); a pause() right after it holds it there
- *  - playSpotify(connect): route the Spotify Connect device's audio instead
  *  - preload(track): keep the next track fetching, so it follows or skips without a gap
  *  - setVolume(volume): change the volume of whatever plays, at once
  *  - setSoundVolume(volume), optional: the soundboard's own volume, 0–200%
@@ -75,7 +71,6 @@ const SILENT_OUTPUT = {
   live: false,
   onEnd() {},
   async play() {},
-  playSpotify() {},
   preload() {},
   setVolume() {},
   pause() {},
@@ -92,18 +87,15 @@ export class AudioEngine {
   #ranOut = null; // the play token when the queue ran out with autoplay on: it may go on by itself
   #refused = []; // the songs that would not play, since the last one that did
   #known = null; // who was in the voice channel at the last count ({ id, name }); null right after joining
-  #spotifyQuietUntil = 0;
 
   constructor({ eventBus, ytDlp, spotify, output = SILENT_OUTPUT, config = {} }) {
     this.eventBus = eventBus;
     this.ytDlp = ytDlp;
     this.spotify = spotify;
     this.output = output;
-    this.connect = spotify.connect; // the Spotify Connect device (simulated, real or unavailable)
 
     this.mode = config.mode || 'simulation';
-    this.activeSource = 'IDLE'; // 'IDLE' | 'QUEUE' | 'SPOTIFY_CONNECT'
-    this.handoverPolicy = config.handoverPolicy || 'queue_priority';
+    this.activeSource = 'IDLE'; // 'IDLE' | 'QUEUE'
     this.isPlaying = false;
     this.volume = config.defaultVolume ?? 75;
     this.soundVolume = 100; // the soundboard's own volume, 0–200%
@@ -123,8 +115,6 @@ export class AudioEngine {
       this.#trackEnded();
       this.#broadcast();
     });
-
-    this.connect.onEvent((event) => this.#onSpotifyEvent(event));
 
     this.autoDisconnectDefault = config.autoDisconnectSeconds ?? 300;
     this.autoDisconnectCountdown = null;
@@ -157,7 +147,6 @@ export class AudioEngine {
     return structuredClone({
       mode: this.mode,
       activeSource: this.activeSource,
-      handoverPolicy: this.handoverPolicy,
       isPlaying: this.isPlaying,
       volume: this.volume,
       soundVolume: this.soundVolume,
@@ -171,7 +160,6 @@ export class AudioEngine {
       queue: this.queue,
       historyCount: this.history.length,
       recent: this.history.slice(-5).reverse(),
-      spotify: this.spotify.getSession(),
       ytDlp: this.ytDlp.getStatus(),
       pipeline: this.#getPipelineSummary(),
     });
@@ -180,12 +168,12 @@ export class AudioEngine {
   /** What survives a restart: the settings, what played lately, and the queue with an interrupted song first. */
   persistent() {
     const queue = this.activeSource === 'QUEUE' && this.currentTrack ? [this.currentTrack, ...this.queue] : this.queue;
-    const { volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, secret } = this;
-    return structuredClone({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, secret, queue, history: this.history.slice(-LATELY) });
+    const { volume, soundVolume, loopMode, fairQueue, autoplay, secret } = this;
+    return structuredClone({ volume, soundVolume, loopMode, fairQueue, autoplay, secret, queue, history: this.history.slice(-LATELY) });
   }
 
   /** Takes back what persistent() gave, skipping anything that doesn't look right. */
-  restore({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, secret, queue, history } = {}) {
+  restore({ volume, soundVolume, loopMode, fairQueue, autoplay, secret, queue, history } = {}) {
     const songs = (list) => list.filter((t) => typeof t?.id === 'string' && typeof t.title === 'string');
     if (Number.isFinite(soundVolume)) {
       this.soundVolume = Math.max(0, Math.min(200, soundVolume));
@@ -196,7 +184,6 @@ export class AudioEngine {
     if (typeof secret === 'boolean') this.secret = secret;
     if (Number.isFinite(volume)) this.volume = Math.max(0, Math.min(100, volume));
     if (LOOP_MODES.includes(loopMode)) this.loopMode = loopMode;
-    if (HANDOVER_POLICIES.includes(handoverPolicy)) this.handoverPolicy = handoverPolicy;
     if (Array.isArray(queue)) {
       this.queue = songs(queue);
       if (this.queue.length) this.eventBus.log('engine', `Restored ${this.queue.length} queued songs from before the restart.`, 'info');
@@ -214,20 +201,7 @@ export class AudioEngine {
     if (this.activeSource === 'QUEUE' && this.isPlaying) {
       return { input: 'yt-dlp → ffmpeg', codec: 'Opus 48kHz Stereo → Discord UDP', ramMb };
     }
-    if (this.activeSource === 'SPOTIFY_CONNECT' && this.isPlaying) {
-      return { input: 'go-librespot pipe → ffmpeg', codec: 'Opus 48kHz Stereo → Discord UDP', ramMb };
-    }
     return { input: 'Standby (headless)', codec: 'Opus idle', ramMb };
-  }
-
-  setHandoverPolicy(policy) {
-    if (!HANDOVER_POLICIES.includes(policy)) {
-      throw new UserError(`Unknown handover policy: ${policy}`);
-    }
-    this.handoverPolicy = policy;
-    this.eventBus.log('engine', `Handover policy set to "${policy}".`, 'info');
-    this.#broadcast();
-    return { ok: true, policy };
   }
 
   joinVoice(channelName = '#music-lounge') {
@@ -255,7 +229,6 @@ export class AudioEngine {
     if (this.activeSource === 'QUEUE' && this.currentTrack) {
       this.queue.unshift(this.currentTrack);
     }
-    if (this.activeSource === 'SPOTIFY_CONNECT') this.#pauseSpotify();
     this.#playToken += 1;
     this.#refused = [];
     this.currentTrack = null;
@@ -359,19 +332,11 @@ export class AudioEngine {
    */
   playNow(song, actor, actorId = null) {
     this.#needVoice();
-    const onSpotify = this.activeSource === 'SPOTIFY_CONNECT';
-    if (onSpotify && (this.handoverPolicy === 'strict_lock' || (this.isPlaying && this.handoverPolicy === 'spotify_priority'))) {
-      throw new UserError('Spotify goes first here: the queue waits until it is done.');
-    }
     const track = typeof song === 'string' ? this.queue.find((t) => t.id === song) : this.ytDlp.savedTrack(song, actor);
     if (!track) throw new UserError('That song is not in the queue anymore.');
     if (typeof song !== 'string' && actorId) track.requesterId = actorId;
     this.queue = [track, ...this.queue.filter((t) => t !== track)];
-    if (!onSpotify) return this.skip(actor, actorId);
-    if (this.isPlaying) this.#pauseSpotify();
-    this.#startNextQueueTrack();
-    this.#broadcast();
-    return { ok: true, currentTrack: this.currentTrack };
+    return this.skip(actor, actorId);
   }
 
   #queueUp(addedTracks, requestedBy, requesterId, next = false) {
@@ -382,33 +347,7 @@ export class AudioEngine {
     }
     if (next) this.#playNext(addedTracks);
 
-    if (this.activeSource === 'SPOTIFY_CONNECT' && !this.isPlaying && this.handoverPolicy !== 'strict_lock') {
-      // Spotify is paused: nothing to interrupt, so the queue starts.
-      this.eventBus.log('engine', `Spotify is paused — Queue starts for ${requestedBy}.`, 'info');
-      this.#startNextQueueTrack();
-    } else if (this.activeSource === 'SPOTIFY_CONNECT' && this.isPlaying) {
-      if (this.handoverPolicy === 'queue_priority') {
-        this.#pauseSpotify();
-        this.eventBus.log(
-          'engine',
-          `Handover (queue_priority): paused Spotify Connect — Queue taking over for ${requestedBy}.`,
-          'warn'
-        );
-        this.#startNextQueueTrack();
-      } else if (this.handoverPolicy === 'spotify_priority') {
-        this.eventBus.log(
-          'engine',
-          `Spotify Connect has priority: queued "${addedTracks[0].title}" without interrupting.`,
-          'info'
-        );
-      } else {
-        this.eventBus.log(
-          'engine',
-          'Strict lock active: Spotify Connect not interrupted. Track added to queue.',
-          'warn'
-        );
-      }
-    } else if ((this.activeSource === 'IDLE' || !this.currentTrack) && this.voiceChannel.connected) {
+    if ((this.activeSource === 'IDLE' || !this.currentTrack) && this.voiceChannel.connected) {
       this.#startNextQueueTrack();
     }
 
@@ -418,105 +357,6 @@ export class AudioEngine {
       added: addedTracks,
       activeSource: this.activeSource,
     };
-  }
-
-  // --- Spotify Connect --------------------------------------------------------
-  // Commands go to the device; what actually happens comes back as device events,
-  // because people also control it from the Spotify app.
-
-  #strictLockBlocks() {
-    return this.activeSource === 'QUEUE' && this.isPlaying && this.handoverPolicy === 'strict_lock';
-  }
-
-  startSpotifyConnect() {
-    if (!this.connect.available) return this.connect.play();
-    this.#spotifyQuietUntil = 0; // asked for here, so its "playing" event is wanted
-    if (this.#strictLockBlocks()) {
-      this.eventBus.log('spotify', 'Takeover blocked by strict_lock: stop the active Queue session first.', 'warn');
-      this.#broadcast();
-      return { ok: false, reason: 'strict_lock: Queue is currently playing. Stop playback or change handover policy first.' };
-    }
-    return this.connect.play();
-  }
-
-  nextSpotifyTrack() {
-    return this.connect.next();
-  }
-
-  stopSpotifyConnect() {
-    return this.connect.disconnect();
-  }
-
-  toggleSpotifyJam(startedBy = 'You (Admin)') {
-    if (!this.connect.available) return this.connect.toggleJam(startedBy);
-    if (!this.connect.status().connected) {
-      const res = this.startSpotifyConnect();
-      if (!res.ok) return res;
-    }
-    const res = this.connect.toggleJam(startedBy);
-    if (res.ok) {
-      this.eventBus.log('spotify-jam', res.jamActive ? `Spotify Jam started by ${startedBy}: ${res.jamUrl}` : 'Spotify Jam ended.', 'info');
-      this.#broadcast();
-    }
-    return res;
-  }
-
-  /** Pause Spotify from FleetSound's side, and ignore a "playing" event that crosses it. */
-  #pauseSpotify() {
-    this.#spotifyQuietUntil = Date.now() + SPOTIFY_QUIET_MS;
-    this.connect.pause();
-  }
-
-  #onSpotifyEvent({ type, track }) {
-    const active = this.activeSource === 'SPOTIFY_CONNECT';
-    if (type === 'playing') {
-      if (!active && Date.now() < this.#spotifyQuietUntil) return; // stale: we just paused it
-      if (!active) {
-        if (!this.voiceChannel.connected) {
-          if (this.output.live) {
-            this.#pauseSpotify();
-            this.eventBus.log('spotify', 'Spotify started, but FleetSound is not in a voice channel: use /join first.', 'warn');
-            return this.#broadcast();
-          }
-          this.joinVoice();
-        }
-        if (this.#strictLockBlocks()) {
-          this.#pauseSpotify();
-          this.eventBus.log('spotify', 'strict_lock: Spotify paused, the Queue keeps playing.', 'warn');
-          return this.#broadcast();
-        }
-        if (this.activeSource === 'QUEUE' && this.currentTrack) {
-          this.queue.unshift(this.currentTrack);
-          this.eventBus.log('engine', `Handover: Queue paused ("${this.currentTrack.title}" kept at the front) → Spotify Connect.`, 'warn');
-        }
-        this.#playToken += 1;
-        this.activeSource = 'SPOTIFY_CONNECT';
-        this.output.playSpotify(this.connect, { volume: this.volume });
-      }
-      this.currentTrack = track ?? (active ? this.currentTrack : null);
-      if (!this.isPlaying || !active) {
-        this.eventBus.log('spotify', `Spotify Connect: ${this.currentTrack?.artist} - ${this.currentTrack?.title}`, 'success');
-      }
-      this.isPlaying = true;
-      this.output.resume();
-    } else if (type === 'paused' && active) {
-      this.isPlaying = false;
-      this.output.pause();
-    } else if (type === 'track' && active) {
-      this.currentTrack = track;
-      this.eventBus.log('spotify', `Next on Spotify: ${track.artist} - ${track.title}`, 'info');
-    } else if (type === 'stopped' && active) {
-      this.output.stop();
-      this.currentTrack = null;
-      this.isPlaying = false;
-      this.activeSource = 'IDLE';
-      this.eventBus.log('spotify', 'Spotify Connect session ended.', 'info');
-      if (this.queue.length > 0) {
-        this.eventBus.log('engine', 'Tracks waiting in queue — resuming Queue automatically.', 'info');
-        this.#startNextQueueTrack();
-      }
-    }
-    this.#broadcast();
   }
 
   togglePause(actor = 'Web UI') {
@@ -544,37 +384,16 @@ export class AudioEngine {
     if (this.isPlaying === playing) {
       return { ok: true, isPlaying: playing, unchanged: true };
     }
-    if (this.activeSource === 'SPOTIFY_CONNECT') {
-      const res = playing ? this.connect.play() : this.connect.pause();
-      if (!res.ok) return playing && this.#queueOverPausedSpotify(actor) ? { ok: true, isPlaying: true } : res;
-    }
     this.isPlaying = playing;
-    if (this.activeSource !== 'SPOTIFY_CONNECT') {
-      if (playing) this.output.resume();
-      else this.output.pause();
-    }
+    if (playing) this.output.resume();
+    else this.output.pause();
     this.eventBus.log('engine', `${playing ? 'Resumed' : 'Paused'} by ${actor}.`, 'info');
     this.#broadcast();
     return { ok: true, isPlaying: playing };
   }
 
-  /** Spotify is paused and only its own app can resume it: play and skip go to the waiting queue. */
-  #queueOverPausedSpotify(actor) {
-    if (this.isPlaying || !this.queue.length || this.handoverPolicy === 'strict_lock') return false;
-    this.eventBus.log('engine', `Spotify is paused — Queue starts for ${actor}.`, 'info');
-    this.#startNextQueueTrack();
-    this.#broadcast();
-    return true;
-  }
-
   /** `actorId`: their Discord id, when known. */
   skip(actor = 'Web UI', actorId = null) {
-    if (this.activeSource === 'SPOTIFY_CONNECT') {
-      const res = this.connect.next();
-      if (!res.ok) return this.#queueOverPausedSpotify(actor) ? { ok: true, currentTrack: this.currentTrack } : res;
-      // A live device answers with an event later; until then the new track is unknown.
-      return { ok: true, currentTrack: this.output.live ? null : this.currentTrack, pending: this.output.live };
-    }
     if (this.#notInVoice()) return { ok: false, reason: NOT_IN_VOICE };
     if (this.currentTrack) {
       this.eventBus.log('engine', `Skipped "${this.currentTrack.title}" (${actor}).`, 'info');
@@ -587,13 +406,6 @@ export class AudioEngine {
   }
 
   previous(actor = 'Web UI') {
-    if (this.activeSource === 'SPOTIFY_CONNECT') {
-      const res = this.connect.previous();
-      if (!res.ok) return res;
-      this.eventBus.log('spotify', `Previous track (${actor}).`, 'info');
-      this.#broadcast();
-      return { ok: true };
-    }
     if (this.#notInVoice()) return { ok: false, reason: NOT_IN_VOICE };
     if (this.history.length === 0) {
       if (this.currentTrack) {
@@ -618,7 +430,6 @@ export class AudioEngine {
   }
 
   stop(actor = 'Web UI') {
-    if (this.activeSource === 'SPOTIFY_CONNECT') this.#pauseSpotify();
     this.#playToken += 1;
     this.#refused = [];
     this.output.stop();
@@ -656,12 +467,8 @@ export class AudioEngine {
     }
     const target = Math.max(0, Math.min(this.currentTrack.duration - 1, Math.floor(Number(seconds))));
     if (Number.isNaN(target)) return { ok: false };
-    if (this.activeSource === 'SPOTIFY_CONNECT') {
-      const res = this.connect.seek(target);
-      if (!res.ok) return res;
-    }
     this.currentTrack.elapsed = target;
-    if (this.activeSource !== 'SPOTIFY_CONNECT') this.#playCurrent();
+    this.#playCurrent();
     this.eventBus.log('engine', `Seeked to ${target}s (${actor}).`, 'info');
     this.#broadcast();
     return { ok: true, elapsed: target };
@@ -940,11 +747,10 @@ export class AudioEngine {
         } else if (this.output.isAudible()) {
           this.currentTrack.elapsed += 1;
           if (this.output.live) {
-            // The Spotify device reports the end; the clock only displays.
+            // The output reports the end; the clock only displays.
             this.currentTrack.elapsed = Math.min(this.currentTrack.elapsed, this.currentTrack.duration);
           } else if (this.currentTrack.elapsed >= this.currentTrack.duration) {
-            if (this.activeSource === 'SPOTIFY_CONNECT') this.connect.next();
-            else this.#trackEnded();
+            this.#trackEnded();
           }
         }
       }

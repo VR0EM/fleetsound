@@ -133,14 +133,6 @@
             <rect x="16.5" y="14" width="4.5" height="6.5" rx="1.6" />
           </svg>
         </button>
-        <button class="icon-btn" id="quickSpotifyBtn" data-sim-only type="button" title="Toggle Spotify Connect" aria-label="Spotify Connect">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M8 10.5c2.5-.8 5.8-.6 8.2.8" />
-            <path d="M8.8 13.5c2-.6 4.6-.4 6.5.7" />
-            <path d="M9.6 16.3c1.5-.4 3.3-.3 4.8.5" />
-          </svg>
-        </button>
       </div>
 
       <div class="transport">
@@ -323,7 +315,6 @@
           <button class="prompt-link" data-cmd="/play synthwave" type="button">/play synthwave</button>
           <button class="prompt-link" data-cmd="/play https://open.spotify.com/track/overpass" type="button">Spotify track</button>
           <button class="prompt-link" data-cmd="/play https://open.spotify.com/playlist/chill" type="button">Spotify playlist</button>
-          <button class="prompt-link" data-cmd="/jam" type="button">/jam</button>
           <button class="prompt-link" data-cmd="/queue" type="button">/queue</button>
         </div>
 
@@ -340,7 +331,7 @@
         </form>
       </div>
 
-      <!-- SETTINGS: yours, and below them the ones for admins (SPOTIFY CONNECT, HANDOVER, COOKIES, LOG) -->
+      <!-- SETTINGS: yours, and below them the ones for admins (COOKIES, LOG) -->
       <div class="tab-view" id="view-settings" role="tabpanel" aria-label="Settings">
         <h2 class="view-title">Settings</h2>
         <div class="settings-list">
@@ -378,32 +369,6 @@
 
         <h2 class="view-title" data-admin-only>For admins</h2>
         <div class="settings-list" data-admin-only>
-          <div class="setting-row" id="spotifyRow">
-            <div class="setting-info">
-              <div class="setting-title">Spotify Connect</div>
-              <div class="setting-desc" id="spotifyDesc"></div>
-            </div>
-            <div class="setting-actions">
-              <button class="btn-outline" id="spStartBtn" type="button" data-sim-only>Play</button>
-              <button class="btn-outline" id="spJamBtn" type="button" data-sim-only>Start Jam</button>
-              <button class="btn-ghost" id="spStopBtn" type="button" data-admin-only>Disconnect</button>
-            </div>
-          </div>
-
-          <div class="jam-row hidden" id="jamBanner" data-sim-only></div>
-
-          <div class="setting-row" id="policyRow">
-            <div class="setting-info">
-              <div class="setting-title">Spotify or the queue first</div>
-              <div class="setting-desc" id="policyDesc"></div>
-            </div>
-            <div class="segmented" id="policySegmented" data-admin-only>
-              <button class="seg-btn active" data-policy="queue_priority" type="button">Queue</button>
-              <button class="seg-btn" data-policy="spotify_priority" type="button">Spotify</button>
-              <button class="seg-btn" data-policy="strict_lock" type="button">Lock</button>
-            </div>
-          </div>
-
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-title">YouTube</div>

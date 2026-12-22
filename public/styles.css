@@ -1754,22 +1754,6 @@ span.queue-cover {
   background: var(--surface-hover);
 }
 
-.jam-row {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--hairline);
-  font-size: 0.8rem;
-  color: var(--ink-secondary);
-}
-
-.jam-row strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.hidden {
-  display: none;
-}
-
 /* What an admin turned off */
 .off {
   display: none !important;

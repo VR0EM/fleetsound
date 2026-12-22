@@ -5,46 +5,37 @@ How FleetSound fits together, and why it is built this way.
 ## Layers
 
 ```text
-   Discord              Web remote             Spotify app
-   /play, buttons       sign in with Discord   Connect, Jam
-        │                     │                     │
-        ▼                     ▼                     ▼
- discordGateway ──▶ discordAdapter      app.js (HTTP, SSE)    spotifyConnect (go-librespot)
-        └──────────────────┬──────────────────┘                     │
-                           ▼                                        │
-                 ┌───────────────────┐                              │
-                 │    AudioEngine    │◀──── device events ──────────┘
-                 │ IDLE·QUEUE·SPOTIFY│
+   Discord              Web remote
+   /play, buttons       sign in with Discord
+        │                     │
+        ▼                     ▼
+ discordGateway ──▶ discordAdapter      app.js (HTTP, SSE)
+        └──────────────────┬──────────────────┘
+                           ▼
+                 ┌───────────────────┐
+                 │    AudioEngine    │
+                 │    IDLE · QUEUE   │
                  └─────────┬─────────┘
                            ▼
                       voiceOutput
    yt-dlp ─▶ Download (memory) ─▶ ffmpeg ─▶ PCM ─▶ Mixer ─▶ meter ─▶ @discordjs/voice ─▶ voice channel
-   go-librespot ─▶ FIFO ─────────▶ ffmpeg ─┘        ▲        │        (Opus at the channel's bitrate)
+                                                    ▲        │        (Opus at the channel's bitrate)
    sounds/*.ogg ──────────────────▶ ffmpeg ─────────┘        ├─▶ live levels to the web remote
                                                               └─▶ Broadcast: ffmpeg ─▶ MP3 ─▶ /api/listen
 ```
 
-- `src/core/` is the engine: plain state, no Discord, YouTube or Spotify code. It talks to the outside through small interfaces (an output, a Spotify device, a resolver), so the simulation and the tests swap in fakes.
-- `src/adapters/` holds the integrations. The `*Live` and `voiceOutput`/`discordGateway`/`spotifyConnect` modules are production-only and loaded lazily, so the simulation runs without `npm install`.
+- `src/core/` is the engine: plain state, no Discord, YouTube or Spotify code. It talks to the outside through small interfaces (an output, a link reader, a resolver), so the simulation and the tests swap in fakes.
+- `src/adapters/` holds the integrations. The `*Live` and `voiceOutput`/`discordGateway` modules are production-only and loaded lazily, so the simulation runs without `npm install`.
 - `src/app.js` is the HTTP layer: a route table, input validation, a server-sent event stream and the static web remote in `public/` (no build step).
 
 ## Who owns the voice channel
 
-A queue (track by track) and Spotify Connect (a continuous stream) behave differently, so the engine has one `activeSource`:
+The engine is in one of two states, its `activeSource`:
 
 | State | Meaning |
 |---|---|
 | `IDLE` | Nothing plays. Leaves the channel once it has been empty for `AUTO_DISCONNECT_SECONDS`. |
 | `QUEUE` | The shared queue plays, through `yt-dlp` and `ffmpeg`. |
-| `SPOTIFY_CONNECT` | Whatever someone plays to FleetSound from the Spotify app. |
-
-`HANDOVER_POLICY` decides what happens when both want to play:
-
-- `queue_priority` (default): `/play` pauses Spotify and the queue takes over.
-- `spotify_priority`: Spotify keeps playing; songs wait in the queue until it pauses.
-- `strict_lock`: neither interrupts the other.
-
-The engine treats Spotify as a device that *reports* what happens (`playing`, `paused`, `track`, `stopped`), because people control it from the Spotify app. FleetSound itself only ever pauses it.
 
 ## The audio path
 
@@ -52,21 +43,17 @@ The engine treats Spotify as a device that *reports* what happens (`playing`, `p
 - **The next song is always on its way.** The engine keeps the first queued song downloading, so it follows without a gap and a skip is instant.
 - **A short head start.** Playback starts once one second of audio is buffered, and reads up to ten seconds ahead, which rides out network hiccups.
 - **Opus at the channel's bitrate.** `@discordjs/voice` encodes with `opusscript` (WebAssembly, no native build). The bitrate is set to the voice channel's own, the most Discord forwards.
-- **One stream, mixed.** Discord plays one resource for as long as FleetSound is in the channel: the `Mixer` (`src/adapters/mixer.js`). It takes the music (a song or Spotify Connect) and up to three soundboard sounds, applies the music's volume and the soundboard's own volume (0–200%), and hands out 20 ms frames. Sounds are evened out to −16 LUFS while songs from YouTube measured around −6 to −8 LUFS, so at 100% sounds get +6 dB (about as loud as the music) and 200% doubles that; the music is never turned down for them. A soft limiter bends peaks of sounds over music below full scale instead of clipping them; music on its own never goes through it. A new song or a seek swaps the music under it. With nothing to play it hands out nothing, so FleetSound stops speaking; pausing a song simply stops reading it, while sounds go on.
+- **One stream, mixed.** Discord plays one resource for as long as FleetSound is in the channel: the `Mixer` (`src/adapters/mixer.js`). It takes the music and up to three soundboard sounds, applies the music's volume and the soundboard's own volume (0–200%), and hands out 20 ms frames. Sounds are evened out to −16 LUFS while songs from YouTube measured around −6 to −8 LUFS, so at 100% sounds get +6 dB (about as loud as the music) and 200% doubles that; the music is never turned down for them. A soft limiter bends peaks of sounds over music below full scale instead of clipping them; music on its own never goes through it. A new song or a seek swaps the music under it. With nothing to play it hands out nothing, so FleetSound stops speaking; pausing a song simply stops reading it, while sounds go on.
 - **Live levels.** Right before the player, a pass-through runs a small FFT and reports 24 band levels about 23 times a second. The player pulls audio at playback pace, so the web remote's bars follow what people hear.
 - **Listen along.** The meter also hands each chunk to a `Broadcast`, which runs one `ffmpeg` (PCM to 192 kbps MP3) while at least one browser has `/api/listen` open, and none otherwise. Pauses and gaps are filled with silence so browsers keep the stream. Listeners hear what the channel hears, sounds and volume included. A listener that falls a megabyte behind is dropped.
 - **YouTube hiccups.** A download that YouTube refuses (HTTP 403) before any audio arrives is retried up to three times. A song that still will not play is passed over, and a `notice` event says so in the Web UI and in Discord. When three in a row will not play, the engine stops and puts them back at the front of the queue, instead of running through all of it.
 - **Staying connected.** `voiceOutput` keeps asking for the voice connection while it is lost, at a steady pace, for up to ten minutes; the song waits and goes on where it was. Only then does FleetSound leave the channel.
 
-## Spotify Connect
-
-FleetSound runs [go-librespot](https://github.com/devgianlu/go-librespot) as a child process. It was chosen over librespot because it ships release binaries, logs in with a pairing code (no mDNS or host networking) and has a REST API with websocket events, so FleetSound can pause it on a handover instead of only listening.
-
-Its PCM goes through a FIFO into `ffmpeg`. go-librespot writes as fast as it is read, so the Discord player sets the pace. With nobody reading, the FIFO is drained, because a blocked write would also block its controls. That is also why pausing happens at the device and never at the Discord player.
-
 ## Spotify and YouTube links
 
 Spotify tracks, albums and playlists are read from Spotify's public embed pages (title, artist, duration, cover) and searched on YouTube only when their turn comes, so a long playlist queues at once. YouTube playlists come from `yt-dlp --flat-playlist`. Both are capped at 100 songs. Nobody's Spotify account is involved.
+
+Up to 1.5 FleetSound was also a Spotify Connect speaker, through go-librespot. Spotify refuses the audio keys for such speakers on more and more accounts: songs then race by without a sound. The only way around that is breaking its copy protection, so the speaker was taken out.
 
 ## Access to the web remote
 
@@ -78,13 +65,13 @@ Spotify tracks, albums and playlists are read from Spotify's public embed pages 
 
 Writes only accept JSON, which a cross-site form cannot send, and every page carries a strict Content-Security-Policy.
 
-What a browser gets depends on who is signed in. `stateFor()` in `src/app.js` hides the voice channel's name and listeners from members who can't see that channel in Discord, and the Spotify pairing link from everyone but admins; the log goes to admins only. Of the engine's other events, only those in `SHARED_EVENTS` leave the server.
+What a browser gets depends on who is signed in. `stateFor()` in `src/app.js` hides the voice channel's name and listeners from members who can't see that channel in Discord; the log goes to admins only. Of the engine's other events, only those in `SHARED_EVENTS` leave the server.
 
 Removing songs, clearing the queue and removing a favourite answer with an undo token that works for a minute; `POST /api/undo` puts the songs back.
 
 ## State across restarts
 
-The queue (with an interrupted song and its position first), volume, repeat mode and handover policy are written to `STATE_PATH` a few seconds after they change and on shutdown (`src/store.js`). The engine only offers `persistent()` and `restore()`; the file lives outside it.
+The queue (with an interrupted song and its position first), volume and repeat mode are written to `STATE_PATH` a few seconds after they change and on shutdown (`src/store.js`). The engine only offers `persistent()` and `restore()`; the file lives outside it.
 
 ## Recaps
 
@@ -106,7 +93,7 @@ The secret queue is a view, not a gap in the data: `veiled()` in the engine take
 
 Two switches in the engine, saved with the queue. *Take turns* places a new song with `fairIndex()`: rounds are counted per person (the playing song is its requester's first), and the song goes before the first song of a later round than its own. *Autoplay* works from the engine's one-second tick: once the last song people asked for plays, it asks the yt-dlp adapter for songs related to it (`related()`: YouTube's own mix for that video, about 2 s) and queues the first one not played lately, preferring another artist. Being in the queue early, it preloads like any other song. The other finds are kept, for when someone removes the pick or YouTube refuses it; a failed lookup is tried again a few times, each after a longer wait. If the queue ran out meanwhile, the pick starts by itself, but never after a stop. What played lately is saved with the queue, so a restart does not bring it back. Songs people add go before autoplay's pick.
 
-A click on a cover plays that song right away (`playNow()`): it goes to the front and the song that plays is skipped, whatever the turns are; the rest of the queue keeps its order. Where Spotify goes first, it is refused.
+A click on a cover plays that song right away (`playNow()`): it goes to the front and the song that plays is skipped, whatever the turns are; the rest of the queue keeps its order.
 
 ## Intros and favourites
 

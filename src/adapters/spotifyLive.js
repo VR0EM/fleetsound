@@ -1,5 +1,5 @@
 import { UserError } from '../core/errors.js';
-import { isSpotifyUrl, unavailableConnect } from './spotifyAdapter.js';
+import { isSpotifyUrl } from './spotifyAdapter.js';
 
 export const MAX_COLLECTION_TRACKS = 100;
 
@@ -48,13 +48,12 @@ export function parseEmbed(html) {
 }
 
 /**
- * Live Spotify: reads public metadata so friends can share links without any Spotify
- * account (the audio is matched on YouTube), plus the Connect device if one is running.
+ * Live Spotify links: reads public metadata, so friends can share links without any
+ * Spotify account. The audio is matched on YouTube.
  */
 export class SpotifyLive {
-  constructor(eventBus, connect = unavailableConnect('FleetSound')) {
+  constructor(eventBus) {
     this.eventBus = eventBus;
-    this.connect = connect;
   }
 
   isSpotifyUrl(input) {
@@ -78,9 +77,5 @@ export class SpotifyLive {
     if (!meta?.items.length) throw new UserError('Could not find any playable tracks behind that Spotify link.');
     this.eventBus.log('spotify-meta', `Spotify ${ref.type} "${meta.name}": ${meta.items.length} track(s) for ${requestedBy}.`, 'info');
     return { type: ref.type, name: meta.name, items: meta.items };
-  }
-
-  getSession() {
-    return this.connect.status();
   }
 }

@@ -167,7 +167,6 @@ export class DiscordAdapter {
     const state = veiled(full);
     const t = state.currentTrack;
     if (!t) return null;
-    const spotify = state.activeSource === 'SPOTIFY_CONNECT';
     const timing = progress
       ? `\`${formatTime(t.elapsed)}\` ${progressBar(t.elapsed, t.duration)} \`${formatTime(t.duration)}\``
       : `\`${formatTime(t.duration)}\``;
@@ -175,13 +174,12 @@ export class DiscordAdapter {
       title: state.isPlaying ? 'Now playing' : 'Paused',
       description: `**${trackLink(t)}**\n${escapeMarkdown(t.artist)}\n\n${timing}${this.#aside(state)}`,
       thumbnail: t.thumbnail,
-      accent: spotify ? 'spotify' : 'queue',
       fields: [
         { name: 'Requested by', value: escapeMarkdown(t.requestedBy), inline: true },
-        { name: 'Up next', value: state.queue[0] ? escapeMarkdown(state.queue[0].title) : (spotify ? 'Spotify decides' : 'Nothing'), inline: true },
+        { name: 'Up next', value: state.queue[0] ? escapeMarkdown(state.queue[0].title) : 'Nothing', inline: true },
         { name: 'Volume', value: `${state.volume}%`, inline: true },
       ],
-      footer: `${spotify ? 'Spotify Connect' : `${state.queue.length} in queue`} · ${LOOP_LABEL[state.loopMode]}`,
+      footer: `${state.queue.length} in queue · ${LOOP_LABEL[state.loopMode]}`,
     };
   }
 
@@ -268,7 +266,6 @@ export class DiscordAdapter {
       case '/skip': {
         const res = engine.skip(user, by.id);
         if (!res.ok) return refused(res);
-        if (res.pending) return { reply: `Skipped by ${user}.` };
         return { reply: res.currentTrack ? `Skipped by ${user}. Now playing: ${res.currentTrack.title}.` : `Skipped by ${user}. Queue is now empty.` };
       }
 
@@ -376,12 +373,6 @@ export class DiscordAdapter {
             footer: `${songs(state.queue.length)} · ${formatTime(total)} · ${LOOP_LABEL[state.loopMode]}`,
           },
         };
-      }
-
-      case '/jam': {
-        const res = engine.toggleSpotifyJam(user);
-        if (!res.ok) return refused(res);
-        return { reply: res.jamActive ? `Spotify Jam started: ${res.jamUrl}` : 'Spotify Jam ended.' };
       }
 
       case '/join': {

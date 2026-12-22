@@ -32,7 +32,7 @@ function setup({ related, refuse = () => false }) {
   const notices = [];
   eventBus.subscribe((event, payload) => event === 'notice' && notices.push(payload.text));
   const output = {
-    live: true, onEnd(fn) { this.end = fn; }, playSpotify() {}, preload() {}, setVolume() {}, pause() {}, resume() {}, stop() {}, disconnect() {}, isAudible: () => true,
+    live: true, onEnd(fn) { this.end = fn; }, preload() {}, setVolume() {}, pause() {}, resume() {}, stop() {}, disconnect() {}, isAudible: () => true,
     async play(track) { if (refuse(track.title)) throw new Error('YouTube kept refusing the download'); },
   };
   const ytDlp = {

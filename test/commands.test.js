@@ -116,23 +116,21 @@ describe('Commands', () => {
 
 describe('Discord rendering', () => {
   it('turns cards into embeds, accepting only https thumbnails and trimming to Discord limits', () => {
-    const embed = toEmbed({ title: 'T', description: 'x'.repeat(5000), thumbnail: 'http://insecure/a.jpg', accent: 'spotify', footer: 'f' });
-    assert.equal(embed.color, 0x1db954);
+    const embed = toEmbed({ title: 'T', description: 'x'.repeat(5000), thumbnail: 'http://insecure/a.jpg', footer: 'f' });
+    assert.equal(embed.color, 0xe8e6e3);
     assert.equal(embed.description.length, 4096);
     assert.equal(embed.thumbnail, undefined);
     assert.equal(toEmbed({ description: 'no' }, { error: true }).color, 0xed4245);
     assert.deepEqual(toEmbed({ thumbnail: 'https://i.ytimg.com/a.jpg' }).thumbnail, { url: 'https://i.ytimg.com/a.jpg' });
   });
 
-  it('shows play/pause and repeat on the panel buttons, and disables what Spotify controls', () => {
+  it('shows play/pause and repeat on the panel buttons', () => {
     const base = { activeSource: 'QUEUE', isPlaying: true, loopMode: 'off', queue: [{}, {}] };
     const [row] = panelButtons(base);
     assert.deepEqual(row.components.map((b) => b.custom_id), ['fleetsound:previous', 'fleetsound:toggle', 'fleetsound:skip', 'fleetsound:shuffle', 'fleetsound:loop']);
     assert.equal(row.components[1].emoji.name, '⏸️');
     assert.equal(panelButtons({ ...base, loopMode: 'track' })[0].components[4].emoji.name, '🔂');
     assert.equal(panelButtons({ ...base, loopMode: 'queue' })[0].components[4].style, 1);
-    const spotify = panelButtons({ ...base, activeSource: 'SPOTIFY_CONNECT' })[0].components;
-    assert.deepEqual(spotify.map((b) => b.disabled), [true, false, true, true, true]);
   });
 
   it('changes the panel key for real changes only, not for the clock', () => {

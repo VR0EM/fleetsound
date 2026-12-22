@@ -12,7 +12,7 @@ services:
       # Same port inside and outside, so PORT in .env is the only knob.
       - "${PORT:-3080}:${PORT:-3080}"
     volumes:
-      # The saved queue, the Spotify login and an optional cookies.txt. Writable by uid 1000.
+      # The saved queue, the sounds and an optional cookies.txt. Writable by uid 1000.
       - ./data:/data
     deploy:
       resources:

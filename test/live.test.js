@@ -138,12 +138,6 @@ describe('AudioEngine with a live output', () => {
     engine.leaveVoice();
     assert.deepEqual(output.calls.at(-1), ['disconnect']);
   });
-
-  it('reports Spotify Connect as not available yet', () => {
-    setup();
-    assert.equal(engine.startSpotifyConnect().ok, false);
-    assert.equal(engine.toggleSpotifyJam().ok, false);
-  });
 });
 
 describe('Live adapter helpers', () => {
@@ -205,9 +199,6 @@ describe('Live adapter helpers', () => {
     assert.equal(args[args.indexOf('-ss') + 1], '61');
     assert.equal(args[args.indexOf('-i') + 1], 'pipe:0');
     assert.deepEqual(args.slice(-7), ['-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1']);
-    const pcm = ffmpegArgs({ pcm: { format: 's16le', rate: 44100, channels: 2 } });
-    assert.equal(pcm.includes('-ss'), false);
-    assert.equal(pcm[pcm.indexOf('-ar') + 1], '44100');
   });
 
   it('waits for a start buffer, an ended stream, or the timeout', async () => {

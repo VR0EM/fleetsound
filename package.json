@@ -1,6 +1,6 @@
 {
   "name": "fleetsound",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Self-hosted Discord music bot: YouTube, Spotify links and Spotify Connect in one voice channel, with a live web remote.",
   "homepage": "https://vr0em.github.io/fleetsound/",
   "repository": {

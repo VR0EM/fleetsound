@@ -1,8 +1,7 @@
 import { Readable } from 'node:stream';
 
 /**
- * The one stream Discord plays: the music (a queue track or Spotify Connect) with any
- * soundboard sounds mixed on top, as 48 kHz stereo s16le in 20 ms frames.
+ * The one stream Discord plays: the music with any soundboard sounds mixed on top, as 48 kHz stereo s16le in 20 ms frames.
  *
  * It only produces audio when there is some: with nothing to play it simply waits, so
  * Discord sees no frames and FleetSound stops "speaking". Pausing the music means not
@@ -24,7 +23,7 @@ const KNEE = 26000; // where the soft limiter starts bending (of 32767)
 const gainFor = (volume) => (Math.max(0, volume) / 100) ** 1.660964;
 
 export class Mixer extends Readable {
-  #music = null; // { stream, paused, live, onEnd }
+  #music = null; // { stream, paused, onEnd }
   #sounds = []; // { stream, onEnd }
   #gain = 1;
   #soundGain;
@@ -51,12 +50,11 @@ export class Mixer extends Readable {
 
   /**
    * Play `stream` as the music, replacing what played. onEnd is called once when it has
-   * been played to the end. `live` music (Spotify) can't be paused here: its device
-   * pauses itself, and it must never be left unread. `paused` music waits for resumeMusic().
+   * been played to the end. `paused` music waits for resumeMusic().
    */
-  setMusic(stream, { live = false, paused = false, onEnd = null } = {}) {
+  setMusic(stream, { paused = false, onEnd = null } = {}) {
     this.#dropMusic();
-    const music = { stream, paused, live, onEnd };
+    const music = { stream, paused, onEnd };
     this.#music = music;
     this.#musicFrames = 0;
     stream.on('readable', this.#kick);
@@ -74,7 +72,7 @@ export class Mixer extends Readable {
   }
 
   pauseMusic() {
-    if (this.#music && !this.#music.live) this.#music.paused = true;
+    if (this.#music) this.#music.paused = true;
   }
 
   resumeMusic() {

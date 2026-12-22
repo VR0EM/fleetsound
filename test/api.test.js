@@ -56,7 +56,6 @@ describe('HTTP API', () => {
       ['/api/settings/autoplay', '{"on":"yes"}'],
       ['/api/player/control', '{"action":"volume","value":"loud"}'],
       ['/api/player/control', '{"action":"explode"}'],
-      ['/api/settings/policy', '{"policy":"anarchy"}'],
       ['/api/settings/cookies', '{"status":"stolen"}'],
       ['/api/voice/listeners', '{"listeners":"everyone"}'],
       ['/api/voice/connection', '{"connected":"yes"}'],
@@ -133,13 +132,12 @@ describe('HTTP API', () => {
     assert.match(own.headers.get('content-security-policy'), /default-src 'none'/);
   });
 
-  it('keeps settings, Spotify and removing sounds for admins, on the server too', async () => {
+  it('keeps settings and removing sounds for admins, on the server too', async () => {
     const isAdmin = ctx.app.auth.isAdmin;
     ctx.app.auth.isAdmin = async () => false;
     try {
       for (const [path, body] of [
-        ['/api/settings/policy', { policy: 'strict_lock' }],
-        ['/api/spotify/connect', { action: 'stop' }],
+        ['/api/settings/feature', { name: 'notes', on: false }],
         ['/api/sounds/remove', { name: 'wow' }],
       ]) {
         const res = await ctx.post(path, body);
@@ -152,7 +150,7 @@ describe('HTTP API', () => {
     } finally {
       ctx.app.auth.isAdmin = isAdmin;
     }
-    assert.equal((await ctx.post('/api/settings/policy', { policy: 'queue_priority' })).status, 200);
+    assert.equal((await ctx.post('/api/settings/feature', { name: 'notes', on: true })).status, 200);
   });
 
   it('streams a snapshot over SSE', async () => {

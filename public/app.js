@@ -10,8 +10,6 @@ let latestState = null;
 let lastTrackId = null;
 let lastQueueKey = null;
 let dragging = null; // the queue row being dragged: the list is not rebuilt meanwhile
-let lastSpotifyKey = null;
-let lastJamKey = null;
 let lastArtistLine = null;
 let draggingVolume = false;
 
@@ -416,7 +414,7 @@ function renderEngine(engine) {
   el('npTitle').title = title;
   el('dockTitle').textContent = title;
   el('dockArtist').textContent = track?.artist ?? '';
-  const by = track?.origin === 'spotify_connect' ? '<span class="by">via Spotify Connect</span>' : track && `<span class="by">${pickerFace(track)}<span>${escapeHtml(track.requestedBy)}</span></span>`;
+  const by = track && `<span class="by">${pickerFace(track)}<span>${escapeHtml(track.requestedBy)}</span></span>`;
   const line = track
     ? `<span class="artist">${escapeHtml(track.artist)}</span>${by}`
     : engine.queue.length ? `${plural(engine.queue.length, 'song')} waiting`
@@ -434,7 +432,6 @@ function renderEngine(engine) {
   loop.dataset.loop = engine.loopMode;
   loop.title = { off: 'Repeat off', track: 'Repeating this song', queue: 'Repeating the queue' }[engine.loopMode];
   loop.setAttribute('aria-label', loop.title);
-  el('quickSpotifyBtn').classList.toggle('active', Boolean(engine.spotify.playing));
 
   const volSlider = el('volumeSlider');
   if (!draggingVolume) {
@@ -593,39 +590,6 @@ function renderQueue(queue, recent) {
 
 function renderSettings(engine) {
   const vc = engine.voiceChannel;
-  const sp = engine.spotify;
-  // No Connect device (turned off): no Spotify controls, and no handover to choose.
-  el('spotifyRow').hidden = !sp.available;
-  el('policyRow').hidden = !sp.available;
-  el('quickSpotifyBtn').hidden = !sp.available;
-  // Rebuilt only on change: state arrives every second, and a rebuilt link loses clicks.
-  const spotifyKey = JSON.stringify([sp.pairing, sp.playing, sp.connected, sp.deviceName, engine.mode]);
-  if (spotifyKey !== lastSpotifyKey) {
-    lastSpotifyKey = spotifyKey;
-    renderSpotifyDesc(sp, engine.mode);
-  }
-  el('spJamBtn').textContent = sp.jamActive ? 'End Jam' : 'Start Jam';
-
-  const jamKey = JSON.stringify([sp.jamActive, sp.jamUrl, sp.jamParticipants]);
-  if (jamKey !== lastJamKey) {
-    lastJamKey = jamKey;
-    const jamBanner = el('jamBanner');
-    jamBanner.classList.toggle('hidden', !sp.jamActive);
-    jamBanner.innerHTML = sp.jamActive
-      ? `<strong>Spotify Jam active</strong> · ${escapeHtml(sp.jamUrl)} · Listeners: ${escapeHtml(sp.jamParticipants.join(', '))}`
-      : '';
-  }
-
-  const policyDescriptions = {
-    queue_priority: '/play pauses Spotify and takes over.',
-    spotify_priority: 'Spotify keeps playing; songs wait in the queue.',
-    strict_lock: 'Whoever plays first goes on until it is stopped.',
-  };
-  el('policyDesc').textContent = policyDescriptions[engine.handoverPolicy] || '';
-  document.querySelectorAll('#policySegmented .seg-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.policy === engine.handoverPolicy);
-  });
-
   const cookieDescriptions = {
     valid_premium: 'Signed in with your Premium cookies: the best sound quality.',
     none: 'No cookies: standard sound quality.',
@@ -642,23 +606,6 @@ function renderSettings(engine) {
   el('toggleVoiceBtn').textContent = vc.connected ? 'Leave' : 'Join';
   el('toggleEmptyBtn').textContent = vc.listeners.length === 0 ? 'Add listeners' : 'Empty channel';
 }
-
-function renderSpotifyDesc(sp, mode) {
-  const desc = el('spotifyDesc');
-  if (sp.pairing && /^https:\/\//.test(sp.pairing.url)) {
-    desc.innerHTML = `Pair your Spotify account: <a href="${escapeHtml(sp.pairing.url)}" target="_blank" rel="noopener noreferrer">open the link</a> · code <strong>${escapeHtml(sp.pairing.code)}</strong>`;
-    return;
-  }
-  desc.textContent = sp.playing
-    ? `Streaming on "${sp.deviceName}"`
-    : sp.connected
-      ? `Paused on "${sp.deviceName}"`
-      : mode === 'production'
-        ? `Pick "${sp.deviceName}" under "Connect to a device" in the Spotify app`
-        : `Standby as "${sp.deviceName}"`;
-}
-
-const spotifyAction = (action) => apiPost('/api/spotify/connect', { action });
 
 /** What every slash command does, behind the ? (the same list /help shows). */
 function renderCommands(commands) {
@@ -785,10 +732,6 @@ el('joinBtn').addEventListener('click', async () => {
   if (res.ok) say();
 });
 
-el('quickSpotifyBtn').addEventListener('click', () => {
-  spotifyAction(latestState?.spotify.playing ? 'stop' : 'start');
-});
-
 el('volumeSlider').addEventListener('pointerdown', () => (draggingVolume = true));
 // A click that leaves the value as it was fires no "change": let go of the slider anyway.
 for (const type of ['pointerup', 'pointercancel']) el('volumeSlider').addEventListener(type, () => (draggingVolume = false));
@@ -831,7 +774,7 @@ function seekTo(seconds, { wait = 0, hold = false } = {}) {
     seekAt = null;
     const res = await apiPost('/api/player/control', { action: 'seek', value: track.elapsed, actor: 'Web UI' });
     if (res.ok !== false) return;
-    track.elapsed = before; // refused (Spotify is only moved in its own app): back to where it is
+    track.elapsed = before; // refused: back to where it is
     renderProgress(latestState?.currentTrack);
   }, wait);
 }
@@ -1217,16 +1160,6 @@ document.querySelectorAll('[data-cmd]').forEach((btn) => {
 });
 
 // Settings
-el('spStartBtn').addEventListener('click', () => spotifyAction('start'));
-el('spJamBtn').addEventListener('click', () => spotifyAction('jam'));
-el('spStopBtn').addEventListener('click', () => spotifyAction('stop'));
-
-el('policySegmented').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-policy]');
-  if (!btn) return;
-  apiPost('/api/settings/policy', { policy: btn.dataset.policy });
-});
-
 el('cookieSegmented').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-cookie]');
   if (!btn) return;

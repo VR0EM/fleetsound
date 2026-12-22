@@ -20,7 +20,7 @@ if (config.mode === 'production') {
     discordClient = await startDiscordGateway({ config, ...app });
   } catch (err) {
     console.error(`Discord login failed: ${err.message}`);
-    await app.close(); // also stops go-librespot, so it doesn't linger on its port
+    await app.close();
     process.exit(1);
   }
 }

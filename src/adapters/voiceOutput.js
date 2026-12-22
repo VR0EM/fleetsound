@@ -16,21 +16,16 @@ import { Broadcast } from './broadcast.js';
 import { Download } from './download.js';
 import { Meter } from './meter.js';
 import { FRAME_BYTES, Mixer } from './mixer.js';
-import { PCM } from './spotifyConnect.js';
 
 /**
- * ffmpeg reads stdin (yt-dlp's download, or raw PCM from Spotify Connect), applies the
- * seek, and emits 48 kHz stereo PCM. The mixer applies the volume and lays soundboard
+ * ffmpeg reads stdin (yt-dlp's download), applies the seek, and emits 48 kHz stereo PCM. The mixer applies the volume and lays soundboard
  * sounds on top; @discordjs/voice encodes Opus with opusscript (WebAssembly, no build step).
  * With `clip` it makes an mp3 of that many seconds instead.
  */
-export function ffmpegArgs({ offset = 0, pcm = null, clip = null } = {}) {
-  const input = pcm
-    ? ['-f', pcm.format, '-ar', String(pcm.rate), '-ac', String(pcm.channels)]
-    : ['-ss', String(Math.max(0, Math.floor(offset)))];
+export function ffmpegArgs({ offset = 0, clip = null } = {}) {
   return [
     '-loglevel', 'error',
-    ...input,
+    '-ss', String(Math.max(0, Math.floor(offset))),
     '-i', 'pipe:0',
     '-vn',
     ...(clip ? ['-t', String(clip), '-f', 'mp3', '-b:a', '192k'] : ['-f', 's16le']),
@@ -111,7 +106,7 @@ function withSmallBuffers(make) {
 
 /**
  * Plays into one Discord voice channel. One mixer stream plays for as long as FleetSound
- * runs: the music (yt-dlp | ffmpeg, or Spotify Connect PCM | ffmpeg) goes into it, and
+ * runs: the music (yt-dlp | ffmpeg) goes into it, and
  * soundboard sounds are mixed on top.
  */
 export class VoiceOutput {
@@ -120,7 +115,6 @@ export class VoiceOutput {
   #mixer = null;
   #resource = null;
   #processes = []; // the ffmpeg of the current music
-  #spotify = null; // the Connect device whose audio is routed, if any
   #current = null; // { id, download } of the queue track playing now (reused to seek)
   #heard = null; // { id, offset } of the queue track the mixer is playing: for position()
   #preloaded = null; // { id, download } of the next queue track, already downloading
@@ -335,12 +329,11 @@ export class VoiceOutput {
   }
 
   /** Swap in new music; the processes of the old music go once the new one plays. */
-  #start(processes, audio, { live = false, paused = false } = {}) {
+  #start(processes, audio, paused) {
     this.#ensureResource();
     const previous = this.#processes;
     this.#processes = processes;
-    // Only queue music that runs out by itself is the end of a track.
-    this.#mixer.setMusic(audio, { live, paused, onEnd: live ? null : () => this.#onEnd() });
+    this.#mixer.setMusic(audio, { paused, onEnd: () => this.#onEnd() });
     for (const child of previous) child.kill('SIGKILL');
   }
 
@@ -355,11 +348,6 @@ export class VoiceOutput {
     this.#mixer.setSoundVolume(volume);
   }
 
-  #releaseSpotify() {
-    this.#spotify?.detachAudio();
-    this.#spotify = null;
-  }
-
   /** Cancel a play() that is still buffering: its processes go at once, not when it wakes. */
   #abortPending() {
     this.#pending?.abort();
@@ -368,7 +356,6 @@ export class VoiceOutput {
 
   async play(track, { offset = 0, volume = this.#volume } = {}) {
     if (!this.#connection) throw new Error('not connected to a voice channel');
-    this.#releaseSpotify();
     this.setVolume(volume);
     this.#paused = false;
     this.#abortPending();
@@ -408,28 +395,10 @@ export class VoiceOutput {
     const previous = this.#current?.download;
     this.#current = { id: track.id, download };
     this.#release(previous);
-    this.#start(processes, audio, { paused: this.#paused });
+    this.#start(processes, audio, this.#paused);
     this.#heard = { id: track.id, offset };
   }
 
-  // Spotify gets no read-ahead buffer: go-librespot is paced by this reader, so buffered
-  // audio would make pausing and skipping in the Spotify app lag behind.
-  playSpotify(connect, { volume = this.#volume } = {}) {
-    if (!this.#connection) return;
-    this.#abortPending();
-    this.#ticket += 1;
-    this.#dropDownloads();
-    this.#spotify?.detachAudio();
-    this.setVolume(volume);
-    const ffmpeg = this.#ffmpeg({ pcm: PCM });
-    this.#heard = null;
-    this.#spotify = connect;
-    connect.attachAudio(ffmpeg.stdin);
-    this.#start([ffmpeg], quiet(ffmpeg.stdout), { live: true });
-  }
-
-  // With Spotify, pausing happens at the device (the mixer keeps reading it): leaving it
-  // unread would stall the FIFO, and go-librespot cannot take commands while blocked.
   pause() {
     this.#paused = true;
     this.#mixer.pauseMusic();
@@ -502,7 +471,6 @@ export class VoiceOutput {
     this.#abortPending();
     this.#ticket += 1;
     this.#dropDownloads();
-    this.#releaseSpotify();
     this.#mixer.clearMusic();
     for (const child of this.#processes) child.kill('SIGKILL');
     this.#processes = [];

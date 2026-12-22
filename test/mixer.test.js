@@ -71,14 +71,6 @@ test('a paused song is not read, but sounds still play', async () => {
   assert.equal(await frame(mixer), 1000);
 });
 
-test('live music cannot be paused here', async () => {
-  const mixer = new Mixer();
-  mixer.setMusic(source(1000, 5, { open: true }), { live: true });
-  mixer.pauseMusic();
-  assert.equal(await frame(mixer), 1000);
-  assert.equal(mixer.musicAudible(), true);
-});
-
 test('counts how much of the music was played, from zero for each new song', async () => {
   const mixer = new Mixer({ soundGain: 1 });
   mixer.setMusic(source(1000, 10));

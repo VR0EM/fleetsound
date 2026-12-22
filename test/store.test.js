@@ -50,11 +50,10 @@ describe('state across restarts', () => {
     assert.equal(loadState(file), null);
 
     const { engine: e } = engine();
-    e.restore({ volume: 'loud', loopMode: 'forever', handoverPolicy: 'anarchy', queue: [null, { id: 1 }, { id: 'a', title: 'ok' }] });
+    e.restore({ volume: 'loud', loopMode: 'forever', queue: [null, { id: 1 }, { id: 'a', title: 'ok' }] });
     const state = e.getState();
     assert.equal(state.volume, 75);
     assert.equal(state.loopMode, 'off');
-    assert.equal(state.handoverPolicy, 'queue_priority');
     assert.deepEqual(state.queue.map((t) => t.title), ['ok']);
     e.destroy();
   });

@@ -26,11 +26,9 @@ describe('FleetSound Config', async () => {
   it('applies safe defaults and validates invalid values', async () => {
     const cfg = loadConfig({
       PORT: 'not-a-port',
-      HANDOVER_POLICY: 'invalid_mode',
       DEFAULT_VOLUME: '250',
     });
     assert.equal(cfg.port, 3080);
-    assert.equal(cfg.handoverPolicy, 'queue_priority');
     assert.equal(cfg.defaultVolume, 100);
     assert.equal(cfg.mode, 'simulation');
   });
@@ -44,7 +42,7 @@ describe('FleetSound AudioEngine & Adapters', async () => {
     activeEngine = null;
   });
 
-  it('matches Spotify playlist links via public metadata without touching Spotify Connect', async () => {
+  it('matches Spotify playlist links via public metadata', async () => {
     const { engine, discord } = createFixture();
     activeEngine = engine;
 
@@ -53,40 +51,8 @@ describe('FleetSound AudioEngine & Adapters', async () => {
 
     assert.equal(res.ok, true);
     assert.equal(state.activeSource, 'QUEUE');
-    assert.equal(state.spotify.connected, false);
     assert.equal(state.currentTrack.origin, 'spotify_matched');
     assert.equal(state.queue.length, 2);
-  });
-
-  it('enforces queue_priority, spotify_priority, and strict_lock handover policies', async () => {
-    const { engine } = createFixture({ handoverPolicy: 'queue_priority' });
-    activeEngine = engine;
-
-    // Start Spotify Connect
-    const spStart = engine.startSpotifyConnect();
-    assert.equal(spStart.ok, true);
-    assert.equal(engine.getState().activeSource, 'SPOTIFY_CONNECT');
-
-    // queue_priority: /play pauses Spotify Connect and switches to QUEUE
-    await engine.enqueue('lofi chill beats', 'Sam');
-    assert.equal(engine.getState().activeSource, 'QUEUE');
-    assert.equal(engine.getState().spotify.playing, false);
-
-    // spotify_priority: Spotify stays active when a track is queued
-    engine.setHandoverPolicy('spotify_priority');
-    engine.startSpotifyConnect();
-    assert.equal(engine.getState().activeSource, 'SPOTIFY_CONNECT');
-    await engine.enqueue('synthwave', 'Maya');
-    assert.equal(engine.getState().activeSource, 'SPOTIFY_CONNECT');
-
-    // strict_lock: Spotify Connect cannot preempt an active Queue
-    engine.stop('Admin');
-    engine.setHandoverPolicy('strict_lock');
-    await engine.enqueue('house', 'Alex');
-    assert.equal(engine.getState().activeSource, 'QUEUE');
-    const blocked = engine.startSpotifyConnect();
-    assert.equal(blocked.ok, false);
-    assert.equal(engine.getState().activeSource, 'QUEUE');
   });
 
   it('hot-reloads YouTube cookie status and adjusts bitrate metadata', async () => {
@@ -124,16 +90,6 @@ describe('FleetSound AudioEngine & Adapters', async () => {
     const res = engine.seek(45, 'Web UI');
     assert.equal(res.ok, true);
     assert.equal(engine.getState().currentTrack.elapsed, 45);
-  });
-
-  it('reports the new track when /skip advances Spotify Connect', async () => {
-    const { engine, discord } = createFixture();
-    activeEngine = engine;
-
-    engine.startSpotifyConnect();
-    const { reply } = await discord.handleCommand('Sam', '/skip');
-    assert.match(reply, /Now playing: /);
-    assert.equal(engine.getState().activeSource, 'SPOTIFY_CONNECT');
   });
 
   it('treats /pause and /resume as explicit, idempotent commands', async () => {

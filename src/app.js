@@ -151,8 +151,7 @@ async function readUpload(req) {
 /** The simulated adapters, or in production the real ones (loaded lazily so the simulation needs no npm install). */
 async function createAdapters(config, eventBus) {
   if (config.mode !== 'production') {
-    const spotify = new SpotifyAdapter(eventBus, config.spotifyDeviceName, { connect: config.enableSpotifyConnect });
-    return { ytDlp: new YtDlpAdapter(eventBus, config.ytCookiesPath), spotify, output: undefined };
+    return { ytDlp: new YtDlpAdapter(eventBus, config.ytCookiesPath), spotify: new SpotifyAdapter(eventBus), output: undefined };
   }
   const [{ YtDlpLive }, { SpotifyLive }, { VoiceOutput }] = await Promise.all([
     import('./adapters/ytDlpLive.js'),
@@ -162,15 +161,9 @@ async function createAdapters(config, eventBus) {
   const ytDlp = new YtDlpLive(eventBus, config.ytCookiesPath);
   await ytDlp.init();
 
-  let connect;
-  if (config.enableSpotifyConnect) {
-    const { GoLibrespotConnect } = await import('./adapters/spotifyConnect.js');
-    connect = new GoLibrespotConnect({ eventBus, deviceName: config.spotifyDeviceName, dataDir: config.spotifyDataDir });
-    await connect.launch();
-  }
   return {
     ytDlp,
-    spotify: new SpotifyLive(eventBus, connect),
+    spotify: new SpotifyLive(eventBus),
     output: new VoiceOutput({ ytDlp, eventBus }),
   };
 }
@@ -243,14 +236,12 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   const startedAt = Date.now();
   const sseClients = new Set();
   /**
-   * The engine's state as `viewer` may see it. A Spotify pairing link is for admins only:
-   * whoever opens it logs their own account in. A voice channel that Discord hides from
+   * The engine's state as `viewer` may see it. A voice channel that Discord hides from
    * someone stays hidden here too, with who is in it. With the secret queue on, so does
    * who picked a song.
    */
   const stateFor = (viewer, state, sees = auth.seesVoice(viewer)) => ({
     ...veiled(state, viewer),
-    spotify: viewer.admin || !state.spotify?.pairing ? state.spotify : { ...state.spotify, pairing: null },
     voiceChannel: sees || !state.voiceChannel.connected ? state.voiceChannel : { connected: true, name: 'Private channel', listeners: [], avatars: [] },
   });
   // These go to every open Web UI, turned into text once for all who see the same. The other
@@ -316,7 +307,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   // Whose a playlist is, or whoever wants to change it.
   const maker = (viewer, user) => ({ id: viewer.id, name: actor(viewer, user, 'You (Web UI)'), admin: viewer.admin });
 
-  // Settings, volumes, stopping, the whole queue, Spotify and removing sounds: only for
+  // Settings, volumes, stopping, the whole queue and removing sounds: only for
   // admins (ADMIN_ROLE; everyone when unset).
   const requireAdmin = (viewer) => {
     if (!viewer.admin) throw new AdminOnlyError();
@@ -425,15 +416,6 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       }
     },
 
-    'POST /api/spotify/connect': adminOnly(({ action }) => {
-      switch (oneOf(action, 'action', ['start', 'next', 'stop', 'jam'])) {
-        case 'start': return engine.startSpotifyConnect();
-        case 'next': return engine.nextSpotifyTrack();
-        case 'stop': return engine.stopSpotifyConnect();
-        case 'jam': return engine.toggleSpotifyJam();
-      }
-    }),
-
     'POST /api/sounds/play': ({ name }, viewer) => soundboard.play(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI'), viewer.id),
 
     'POST /api/sounds/stop': (_body, viewer) => soundboard.stop(actor(viewer, undefined, 'Web UI')),
@@ -518,8 +500,6 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       const { putBack, ...res } = key === undefined ? playlists.remove(text(id, 'id'), who) : playlists.removeSong(text(id, 'id'), text(key, 'key', { max: 1000 }), who);
       return undoable({ ok: true, ...res, cleared: [putBack] }, () => putBack());
     },
-
-    'POST /api/settings/policy': adminOnly(({ policy }) => engine.setHandoverPolicy(policy)),
 
     'POST /api/settings/fair': ({ on }, viewer) => engine.setFairQueue(flag(on, 'on'), actor(viewer, undefined, 'Web UI')),
 
@@ -774,7 +754,6 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     store?.flush();
     broadcast?.close();
     engine.destroy();
-    spotify.connect.shutdown?.();
     for (const { res, heartbeat } of sseClients) {
       clearInterval(heartbeat);
       res.end();

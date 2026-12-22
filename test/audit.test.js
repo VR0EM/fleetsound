@@ -23,28 +23,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function liveOutput() {
   const calls = [];
   return {
-    calls, live: true, onEnd() {}, async play(t) { calls.push(['play', t.title]); }, playSpotify() { calls.push(['playSpotify']); },
+    calls, live: true, onEnd() {}, async play(t) { calls.push(['play', t.title]); },
     preload() {}, setVolume() {}, pause() {}, resume() {}, stop() {}, disconnect() {}, isAudible: () => true,
   };
 }
-function fakeConnect() {
-  const calls = [];
-  const c = { calls, available: true, emit: null, onEvent(fn) { this.emit = fn; }, status: () => ({ connected: true, available: true }) };
-  for (const n of ['play', 'pause', 'next', 'previous', 'seek', 'disconnect', 'toggleJam']) c[n] = () => { calls.push(n); return { ok: true }; };
-  return c;
-}
-const song = (title) => ({ id: title, title, artist: 'A', duration: 200, elapsed: 0, requestedBy: 'Spotify', streamInfo: {} });
-
-describe('Engine: no queue loss, Spotify edge cases', () => {
+describe('Engine: no queue loss', () => {
   let engine;
   afterEach(() => engine?.destroy());
 
-  function setup(handoverPolicy = 'queue_priority') {
+  function setup() {
     const eventBus = new EventBus();
-    const connect = fakeConnect();
-    const output = liveOutput();
-    engine = new AudioEngine({ eventBus, ytDlp: new YtDlpAdapter(eventBus), spotify: new SpotifyLive(eventBus, connect), output, config: { handoverPolicy } });
-    return { connect, output };
+    engine = new AudioEngine({ eventBus, ytDlp: new YtDlpAdapter(eventBus), spotify: new SpotifyLive(eventBus), output: liveOutput(), config: {} });
   }
 
   it('refuses play, skip and previous outside a voice channel instead of draining the queue', async () => {
@@ -59,34 +48,6 @@ describe('Engine: no queue loss, Spotify edge cases', () => {
       assert.match(result.reason, /not in a voice channel/);
     }
     assert.equal(engine.queue.length, 2, 'nothing was skipped away');
-  });
-
-  it('starts the queue when Spotify is paused (unless strict_lock)', async () => {
-    const { connect } = setup('queue_priority');
-    engine.joinVoice('#music');
-    connect.emit({ type: 'playing', track: song('S') });
-    connect.emit({ type: 'paused' });
-    await engine.enqueue('lofi', 'Sam');
-    assert.equal(engine.activeSource, 'QUEUE');
-  });
-
-  it('keeps paused Spotify in charge under strict_lock', async () => {
-    const { connect } = setup('strict_lock');
-    engine.joinVoice('#music');
-    connect.emit({ type: 'playing', track: song('S') });
-    connect.emit({ type: 'paused' });
-    await engine.enqueue('lofi', 'Sam');
-    assert.equal(engine.activeSource, 'SPOTIFY_CONNECT');
-  });
-
-  it('ignores a stale "playing" event that crosses its own pause', async () => {
-    const { connect } = setup('queue_priority');
-    engine.joinVoice('#music');
-    connect.emit({ type: 'playing', track: song('S') });
-    await engine.enqueue('lofi', 'Sam'); // pauses Spotify and starts the queue
-    connect.emit({ type: 'playing', track: song('S') }); // was already on its way
-    assert.equal(engine.activeSource, 'QUEUE');
-    assert.equal(engine.queue.length, 0);
   });
 
   it('does not repeat a track that "ended" right away (a failed stream)', async () => {
@@ -144,29 +105,6 @@ describe('Streams and downloads', () => {
   it('survives a cookies.txt that disappears', () => {
     const yt = new YtDlpLive(new EventBus(), path.join(os.tmpdir(), `missing-${Date.now()}.txt`));
     assert.equal(yt.getStatus().cookieStatus, 'none');
-  });
-});
-
-describe('Spotify Connect audio pipe', () => {
-  it('goes back to draining when ffmpeg dies mid-stream', async () => {
-    const { GoLibrespotConnect } = await import('../src/adapters/spotifyConnect.js');
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-'));
-    const connect = new GoLibrespotConnect({ eventBus: new EventBus(), deviceName: 'x', dataDir, binary: 'true', port: 1 });
-    await connect.launch();
-    try {
-      const sink = new PassThrough({ highWaterMark: 16 });
-      connect.attachAudio(sink);
-      sink.destroy(); // ffmpeg gone
-      const writer = fs.openSync(connect.fifoPath, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
-      for (let i = 0; i < 64; i++) {
-        fs.writeSync(writer, Buffer.alloc(4096)); // would block (EAGAIN) if nobody drained
-        await sleep(2);
-      }
-      fs.closeSync(writer);
-    } finally {
-      connect.shutdown();
-      fs.rmSync(dataDir, { recursive: true, force: true });
-    }
   });
 });
 

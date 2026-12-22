@@ -4,7 +4,7 @@ import { Admins, isGone } from '../admins.js';
 import { UserError } from '../core/errors.js';
 import { escapeMarkdown } from './discordAdapter.js';
 
-/** Slash commands registered in the guild. /jam stays in the Spotify app. */
+/** Slash commands registered in the guild. */
 export const COMMANDS = [
   new SlashCommandBuilder()
     .setName('play')
@@ -88,12 +88,12 @@ const QUIET = new Set(['sound', 'intro', 'outro', 'note', 'like', 'help']);
 const PICKS = new Set(['play', 'favorites', 'playlist']); // and these while who picks a song is a secret
 const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
 const UNKNOWN_MESSAGE = 10008; // Discord's code for a message that was deleted
-const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
+const COLORS = { card: 0xe8e6e3, error: 0xed4245 };
 
 /** A neutral card from DiscordAdapter as Discord embed data. */
 export function toEmbed(card, { error = false } = {}) {
   return {
-    color: error ? COLORS.error : COLORS[card.accent] ?? COLORS.queue,
+    color: error ? COLORS.error : COLORS.card,
     ...(card.title && { title: card.title.slice(0, 256) }),
     ...(card.description && { description: card.description.slice(0, 4096) }),
     ...(card.fields?.length && { fields: card.fields.map((f) => ({ ...f, value: String(f.value || '—').slice(0, 1024) })) }),
@@ -111,16 +111,15 @@ export function panelButtons(state) {
     emoji: { name: emoji },
     disabled,
   });
-  const spotify = state.activeSource === 'SPOTIFY_CONNECT';
   return [
     {
       type: 1,
       components: [
-        button('previous', '⏮️', { disabled: spotify }),
+        button('previous', '⏮️'),
         button('toggle', state.isPlaying ? '⏸️' : '▶️'),
-        button('skip', '⏭️', { disabled: spotify }),
-        button('shuffle', '🔀', { disabled: spotify || state.queue.length < 2 }),
-        button('loop', state.loopMode === 'track' ? '🔂' : '🔁', { active: state.loopMode !== 'off', disabled: spotify }),
+        button('skip', '⏭️'),
+        button('shuffle', '🔀', { disabled: state.queue.length < 2 }),
+        button('loop', state.loopMode === 'track' ? '🔂' : '🔁', { active: state.loopMode !== 'off' }),
       ],
     },
   ];

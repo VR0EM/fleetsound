@@ -16,7 +16,7 @@ async function setup(works) {
   const notices = [];
   eventBus.subscribe((event, payload) => event === 'notice' && notices.push(payload.text));
   const output = {
-    live: true, onEnd() {}, playSpotify() {}, preload() {}, setVolume() {}, pause() {}, resume() {}, stop() {}, disconnect() {}, isAudible: () => true,
+    live: true, onEnd() {}, preload() {}, setVolume() {}, pause() {}, resume() {}, stop() {}, disconnect() {}, isAudible: () => true,
     async play(track) { played.push(track.id); if (!works(track)) throw new Error('YouTube kept refusing the download'); },
   };
   const ytDlp = new YtDlpAdapter(eventBus);

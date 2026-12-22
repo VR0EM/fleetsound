@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0 (2026-12-22)
+
+The Spotify speaker is gone; Spotify links stay.
+
+- **Spotify Connect is removed.** Spotify refuses to play on speakers like FleetSound for more and more accounts: pairing works, but every song is refused, so they race by without a sound. That can't be repaired from here. The pairing, the Jam and *Spotify or the queue first* go with it.
+- **Spotify links still work,** in `/play`, the search field and playlists: FleetSound reads the titles and plays the songs from YouTube, without an account.
+- **A smaller image,** with one program less in it.
+- **After updating:** `ENABLE_SPOTIFY_CONNECT`, `SPOTIFY_DEVICE_NAME`, `SPOTIFY_DATA_DIR` and `HANDOVER_POLICY` do nothing any more and can go from `.env`. If you ever paired an account, delete `data/spotify` (it holds that login) and remove FleetSound's access in your Spotify account.
+
 ## 1.5.0 (2026-12-22)
 
 Playlists, statistics, songs you start with one click, and a switch for each extra.

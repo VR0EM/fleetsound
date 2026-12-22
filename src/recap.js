@@ -18,7 +18,7 @@ const isPlay = (p) =>
 const isPress = (p) => typeof p?.sound === 'string' && typeof p.by === 'string' && Number.isFinite(p.at);
 
 const isWhole = (p) => p.duration > 0 && p.played >= p.duration - END_S;
-/** Picked by a person: not by autoplay, and not played from someone's Spotify app. */
+/** Picked by a person: not by autoplay, nor played from a Spotify app (which FleetSound could until 1.6). */
 export const byPerson = (p) => Boolean(p.byId) || (p.by !== 'Autoplay' && p.by !== 'Spotify');
 /** The 100th, 250th, 500th, 1000th, 2500th… */
 const isMilestone = (n) => n >= 100 && /^(1|25|5)0+$/.test(n);
@@ -152,7 +152,7 @@ export class Diary {
     this.#current.played = Math.max(this.#current.played, elapsed);
   }
 
-  /** A song that goes on after /leave or Spotify came between is still the same play: taken back out. */
+  /** A song that goes on after /leave is still the same play: taken back out. */
   #interrupted(track, elapsed) {
     const index = elapsed > 0 ? this.#plays.findLastIndex((p) => this.#ids.get(p) === track.id && !isWhole(p)) : -1;
     return index === -1 ? null : { ...this.#plays.splice(index, 1)[0], id: track.id, again: true };

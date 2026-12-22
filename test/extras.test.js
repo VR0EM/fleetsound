@@ -133,11 +133,11 @@ test('switches are saved as what is off, so something new starts out on', () => 
   assert.equal(again.list().find((f) => f.name === 'people').set, true, 'its own switch stays where it was');
 });
 
-test('a secret queue leaves autoplay and Spotify as they are', () => {
-  const state = { secret: true, currentTrack: { requestedBy: 'Spotify', origin: 'spotify_connect' }, queue: [{ requestedBy: 'Autoplay' }, { requestedBy: 'Sam' }] };
+test('a secret queue leaves autoplay as it is', () => {
+  const state = { secret: true, currentTrack: { requestedBy: 'Autoplay' }, queue: [{ requestedBy: 'Sam' }] };
   const seen = veiled(state);
-  assert.deepEqual([seen.currentTrack.requestedBy, ...seen.queue.map((t) => t.requestedBy)], ['Spotify', 'Autoplay', 'Secret']);
-  assert.equal(veiled({ ...state, secret: false }).queue[1].requestedBy, 'Sam');
+  assert.deepEqual([seen.currentTrack.requestedBy, ...seen.queue.map((t) => t.requestedBy)], ['Autoplay', 'Secret']);
+  assert.equal(veiled({ ...state, secret: false }).queue[0].requestedBy, 'Sam');
 });
 
 test('notes survive a restart, and a broken file does not', () => {
@@ -184,18 +184,4 @@ describe('playing a song right away', () => {
     await close();
   });
 
-  it('leaves Spotify alone where Spotify goes first', async () => {
-    const { engine, close } = await start();
-    engine.stop();
-    engine.setHandoverPolicy('spotify_priority');
-    engine.startSpotifyConnect();
-    const waiting = titles(engine);
-    assert.throws(() => engine.playNow(engine.queue[1].id, 'Alex'), /Spotify goes first/);
-    assert.deepEqual(titles(engine), waiting);
-    engine.setHandoverPolicy('queue_priority');
-    const { id } = engine.queue[1];
-    engine.playNow(id, 'Alex');
-    assert.deepEqual([engine.activeSource, engine.currentTrack.id], ['QUEUE', id]);
-    await close();
-  });
 });
