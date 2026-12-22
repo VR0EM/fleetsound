@@ -134,7 +134,7 @@ export class YtDlpAdapter {
     const matches = ({ title, artist, keywords }) => words.filter((w) => `${title} ${artist} ${keywords.join(' ')}`.toLowerCase().includes(w)).length;
     return [...SAMPLE_CATALOG]
       .sort((a, b) => matches(b) - matches(a))
-      .map(({ title, artist, duration, cover }) => ({ title, artist, duration, thumbnail: `/covers/${cover}.svg` }));
+      .map((song, i) => ({ title: song.title, artist: song.artist, duration: song.duration, thumbnail: `/covers/${song.cover}.svg`, ...(i === 0 && matches(song) && { studio: true }) }));
   }
 
   /** Songs "related" to `seed`: the rest of the made-up catalog, in a random order. */

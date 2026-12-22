@@ -86,12 +86,25 @@ it('a YouTube search is one listing, without livestreams and hours-long videos',
   const listing = { entries: [entry('abcdefghijk'), entry('live', { live_status: 'is_live', duration: null }), entry('long', { duration: 9000 })] };
   fs.writeFileSync(path.join(dir, 'answer.json'), JSON.stringify(listing));
   const binary = path.join(dir, 'yt-dlp');
-  fs.writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/args"\ncat "${dir}/answer.json"\n`, { mode: 0o755 });
+  fs.writeFileSync(binary, `#!/bin/sh\ncase "$*" in *music.youtube.com*) exit 0;; esac\nprintf '%s\\n' "$@" > "${dir}/args"\ncat "${dir}/answer.json"\n`, { mode: 0o755 });
   const songs = await new YtDlpLive(new EventBus(), path.join(dir, 'none'), binary).search('--exec rm');
   assert.deepEqual(songs, [{ title: 'abcdefghijk', artist: 'Someone', duration: 200, thumbnail: 'https://i.ytimg.com/l.jpg', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk' }]);
   const args = fs.readFileSync(path.join(dir, 'args'), 'utf8').trim().split('\n');
   assert.ok(args.includes('--flat-playlist'));
   assert.deepEqual(args.slice(-2), ['--', 'ytsearch12:--exec rm']);
+});
+
+it('a search has the song itself first, and its video once', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const song = { title: 'Hit', artist: 'Band', duration: 200, webpage_url: 'https://www.youtube.com/watch?v=studiostudi' };
+  const videos = { entries: ['videovideov', 'studiostudi'].map((id) => ({ id, title: 'Band - Hit', channel: 'Band', duration: 250 })) };
+  const binary = path.join(dir, 'yt-dlp');
+  fs.writeFileSync(binary, `#!/bin/sh\ncase "$*" in *music.youtube.com*) echo '${JSON.stringify(song)}';; *) echo '${JSON.stringify(videos)}';; esac\n`, { mode: 0o755 });
+  const ytDlp = new YtDlpLive(new EventBus(), path.join(dir, 'none'), binary);
+  const ids = async (query) => (await ytDlp.search(query, 'Sam')).map((s) => [s.sourceUrl.slice(-11), Boolean(s.studio)]);
+  assert.deepEqual(await ids('band hit'), [['studiostudi', true], ['videovideov', false]]);
+  assert.deepEqual(await ids('band hit live'), [['videovideov', false], ['studiostudi', false]], 'not when it is not what was asked');
 });
 
 describe('what played', () => {

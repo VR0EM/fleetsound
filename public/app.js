@@ -1,10 +1,14 @@
-const BAR_COUNT = 44;
+import { createBars } from './bars.js';
+import { coverUrl, clock, el, escapeHtml, formatTime, HOUR, hueOf, icon, longTime, oneColumn, plural, reducedMotion, root, songKey, stored } from './common.js';
+import { createListening } from './listen.js';
+import { createLyrics } from './lyrics.js';
+import { createSearch } from './search.js';
+import { createSoundboard } from './sounds.js';
 
 let currentUser = 'You (Admin)';
 let viewer = null; // { id, name, admin }: who is signed in, as the server says
 let viewerKey = null; // the signed-in Discord member: their id (an older sign-in: their name)
 let profiles = {}; // name → { intro, liked: [song keys] }
-let sounds = []; // { name, emoji, plays }
 let features = {}; // what admins left on: { notes: true, … }
 let latestState = null;
 let lastTrackId = null;
@@ -12,38 +16,6 @@ let lastQueueKey = null;
 let dragging = null; // the queue row being dragged: the list is not rebuilt meanwhile
 let lastArtistLine = null;
 let draggingVolume = false;
-
-/** localStorage that a browser blocking storage (private mode) can't turn into a dead page. */
-const stored = {
-  get(key) {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set(key, value) {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // not remembered, that's all
-    }
-  },
-};
-
-const el = (id) => document.getElementById(id);
-const root = document.documentElement;
-const oneColumn = matchMedia('(max-width: 900px)'); // a phone or a small tablet: one page at a time, the tabs below
-
-/** A cover we may show: our own (the demo's) or over https; else null. */
-const coverUrl = (url) => (/^(https:\/\/|\/covers\/)/.test(url ?? '') ? url : null);
-
-function formatTime(seconds = 0) {
-  const s = Math.max(0, Math.floor(seconds));
-  const two = (n) => String(n).padStart(2, '0');
-  const mins = Math.floor(s / 60);
-  return mins < 60 ? `${mins}:${two(s % 60)}` : `${Math.floor(mins / 60)}:${two(mins % 60)}:${two(s % 60)}`;
-}
 
 // --- One line for every message: what went wrong, what was done, and Undo where it can be taken back ---
 let sayTimer = null;
@@ -97,176 +69,11 @@ async function post(url, body) {
   return data;
 }
 
-function escapeHtml(value = '') {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
 const LOG_LEVELS = new Set(['info', 'warn', 'error', 'success']);
 const logLevel = (level) => (LOG_LEVELS.has(level) ? level : 'info');
 
-// --- Live bars -----------------------------------------------------------------------
-// In production the server sends the loudness of 24 frequency bands about 23 times a
-// second, measured as the audio goes out to Discord. The bars mirror them around the
-// centre (bass in the middle, highs at the edges), and still show progress and seek.
-const LIVE_DELAY_MS = 250; // Discord plays a little behind the meter
-const LIVE_STALE_MS = 400;
-const liveFrames = [];
-const bars = { el: [], height: new Float32Array(BAR_COUNT), rest: new Float32Array(BAR_COUNT) };
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let drawnAt = 0;
-
-/** A calm, track-specific shape for when nothing is measured (paused, idle). */
-function buildWaveform(seedStr = 'idle') {
-  let seed = 0;
-  for (let i = 0; i < seedStr.length; i += 1) seed = (seed * 31 + seedStr.charCodeAt(i)) % 9973;
-  const container = el('waveform');
-  if (!bars.el.length) {
-    container.innerHTML = '<span class="wave-bar"></span>'.repeat(BAR_COUNT);
-    bars.el = [...container.children];
-  }
-  for (let i = 0; i < BAR_COUNT; i += 1) {
-    const envelope = Math.sin((i / (BAR_COUNT - 1)) * Math.PI);
-    const wave = 0.5 + 0.32 * Math.sin(i * 0.55 + seed * 0.13) + 0.18 * Math.cos(i * 1.25 + seed * 0.07);
-    bars.rest[i] = Math.max(0.12, Math.min(0.92, ((18 + wave * 74) * (0.35 + 0.65 * envelope)) / 100));
-  }
-}
-
-function receiveLevels(levels) {
-  const now = performance.now();
-  liveFrames.push({ t: now, levels });
-  while (liveFrames.length && now - liveFrames[0].t > 8000) liveFrames.shift();
-  wakeBars();
-}
-
-/** The measured levels people are hearing right now, or null. */
-function liveLevels(now) {
-  // Listening here? Then the bars follow this browser's audio, which runs further behind.
-  const due = now - (listenAudio ? listenDelayMs() : LIVE_DELAY_MS);
-  let frame = null;
-  for (const f of liveFrames) {
-    if (f.t > due) break;
-    frame = f;
-  }
-  return frame && due - frame.t < LIVE_STALE_MS ? frame.levels : null;
-}
-
-/** The simulation has no audio: a plausible spectrum at 120 BPM, so the demo moves too. */
-function simulatedLevels(now) {
-  const beat = Math.max(0, Math.sin((now / 1000) * Math.PI * 2)) ** 8;
-  return Array.from({ length: 24 }, (_, b) => {
-    const v = 0.6 - b * 0.013 + 0.16 * Math.sin(now * 0.0031 + b * 0.9) + 0.1 * Math.sin(now * 0.0077 + b * 2.1) + (b < 6 ? beat * 0.3 : 0);
-    return Math.max(0, Math.min(1, v)) * 100;
-  });
-}
-
-let barsAwake = false;
-function wakeBars() {
-  if (barsAwake) return;
-  barsAwake = true;
-  requestAnimationFrame(drawBars);
-}
-
-/** Draws while there is something to move; once everything rests it stops until wakeBars(). */
-function drawBars(now) {
-  if (now - drawnAt < 30) { // some 30 times a second is smooth enough, and half the work
-    requestAnimationFrame(drawBars);
-    return;
-  }
-  drawnAt = now;
-  const playing = Boolean(latestState?.isPlaying && latestState.currentTrack);
-  let levels = null;
-  if (playing && !reducedMotion.matches) {
-    levels = liveLevels(now) ?? (latestState.mode === 'simulation' ? simulatedLevels(now) : null);
-  }
-  let moving = playing && !reducedMotion.matches;
-  const mid = (BAR_COUNT - 1) / 2;
-  for (let i = 0; i < BAR_COUNT; i += 1) {
-    let target = bars.rest[i] * (playing ? 1 : 0.7);
-    if (levels) {
-      const pos = (Math.abs(i - mid) / mid) * (levels.length - 1);
-      const lo = Math.floor(pos);
-      const hi = Math.min(lo + 1, levels.length - 1);
-      target = 0.06 + 0.9 * ((levels[lo] * (1 - (pos - lo)) + levels[hi] * (pos - lo)) / 100);
-    }
-    // Quick to rise, slow to fall: how a level meter reads naturally.
-    const h = bars.height[i];
-    const next = h + (target - h) * (target > h ? 0.75 : 0.26);
-    if (Math.abs(next - h) > 0.001) {
-      moving = true;
-      bars.height[i] = next;
-      bars.el[i].style.height = `${(next * 100).toFixed(1)}%`;
-    }
-  }
-  if (moving) requestAnimationFrame(drawBars);
-  else barsAwake = false;
-}
-
-// --- Listen along ---------------------------------------------------------------------
-// The server sends the same audio as Discord gets as an MP3 stream, for whoever can't
-// be in the voice channel. The phone's lock screen shows the song.
-let listenAudio = null;
-let latestListen = null; // { available, listeners } from the server
-
-/** How far this browser plays behind the server: what it has buffered but not played yet. */
-function listenDelayMs() {
-  const { buffered, currentTime } = listenAudio;
-  const ahead = buffered.length ? buffered.end(buffered.length - 1) - currentTime : 0;
-  return Math.max(0, ahead) * 1000 + 100;
-}
-
-function setListening(on) {
-  if (on && !listenAudio) {
-    const audio = new Audio('/api/listen');
-    listenAudio = audio;
-    audio.addEventListener('error', () => listenAudio === audio && setListening(false));
-    audio.play().catch(() => listenAudio === audio && setListening(false));
-    renderMediaSession.key = null;
-    renderMediaSession(latestState?.currentTrack);
-  } else if (!on && listenAudio) {
-    const audio = listenAudio;
-    listenAudio = null;
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load(); // closes the connection
-  }
-  renderListen();
-}
-
-function renderListen(listen = latestListen) {
-  latestListen = listen;
-  const btn = el('listenBtn');
-  btn.hidden = !listen?.available;
-  btn.classList.toggle('listening', Boolean(listenAudio));
-  btn.setAttribute('aria-pressed', String(Boolean(listenAudio)));
-  const others = (listen?.listeners ?? 0) - (listenAudio ? 1 : 0);
-  btn.title = `${listenAudio ? 'Stop listening' : 'Listen along in this browser'}${others > 0 ? ` · ${others} listening` : ''}`;
-}
-
-function renderMediaSession(track) {
-  if (!listenAudio || !('mediaSession' in navigator)) return;
-  const key = track ? track.id : '';
-  if (renderMediaSession.key === key) return;
-  renderMediaSession.key = key;
-  navigator.mediaSession.metadata = track
-    ? new MediaMetadata({
-      title: track.title,
-      artist: track.artist,
-      album: 'FleetSound',
-      artwork: coverUrl(track.thumbnail) ? [{ src: track.thumbnail }] : [],
-    })
-    : null;
-}
-
-el('listenBtn').addEventListener('click', () => setListening(!listenAudio));
-if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('pause', () => setListening(false));
-  navigator.mediaSession.setActionHandler('stop', () => setListening(false));
-}
+const listening = createListening({ state: () => latestState });
+const bars = createBars({ state: () => latestState, listenDelay: listening.delayMs });
 
 // --- Artwork and ambient glow ---------------------------------------------------------
 let artworkUrl; // null: a song without a cover
@@ -319,7 +126,7 @@ function renderProgress(track) {
   const at = seekAt ?? track?.elapsed ?? 0;
   const ratio = track?.duration ? Math.min(1, at / track.duration) : 0;
   document.documentElement.style.setProperty('--played', ratio);
-  bars.el.forEach((bar, i) => bar.classList.toggle('played', i < ratio * BAR_COUNT));
+  bars.renderPlayed(ratio);
   const seek = el('seek');
   seek.hidden = !track && mayJoin(); // the join button takes its place
   seek.setAttribute('aria-disabled', String(!track?.duration));
@@ -329,9 +136,6 @@ function renderProgress(track) {
   el('elapsedTime').textContent = track ? formatTime(at) : '';
   el('remainingTime').textContent = track ? `-${formatTime(track.duration - at)}` : '';
 }
-
-/** A colour of its own for a name, always the same one. */
-const hueOf = (name) => [...name].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 360, 7);
 
 /** A person as a small round picture: their Discord avatar, else their first letter on a colour of their own. */
 function face(name, avatar = latestState?.voiceChannel.avatars?.[latestState.voiceChannel.listeners.indexOf(name)]) {
@@ -363,7 +167,7 @@ function renderWho() {
   if (!latestState) return;
   const { connected, name, listeners, avatars = [] } = latestState.voiceChannel;
   const waiting = (person) => latestState.queue.filter((t) => t.requestedBy === person).length;
-  const online = latestListen?.listeners ?? 0;
+  const online = listening.info()?.listeners ?? 0;
   el('who').innerHTML = `
     <h2>${connected ? escapeHtml(name) : 'Not in a voice channel'}</h2>
     ${connected && listeners.length ? `<ul>${listeners.map((person, i) => `
@@ -398,14 +202,14 @@ function renderEngine(engine) {
   if (trackKey !== lastTrackId) {
     lastTrackId = trackKey;
     stopSeeking(); // that was for the song before
-    buildWaveform(trackKey);
+    bars.build(trackKey);
     loadPlayed(); // the song before is in it now
     const over = before?.secret && engine.recent?.find((t) => t.id === before.id);
     if (over) say(`${over.title} was ${over.requestedBy}'s pick.`);
   }
 
   renderArtwork(track?.thumbnail);
-  renderMediaSession(track);
+  listening.renderSong(track);
 
   renderProgress(track);
 
@@ -455,30 +259,17 @@ function renderEngine(engine) {
   }
 
   renderMine(); // the heart follows the song
-  showSoundVolume(engine.soundVolume ?? 100); // not while someone moves it
-  stateAt = performance.now();
-  el('lyricsBtn').hidden = !engine.currentTrack && !lyricsOn;
-  if (lyricsOn) loadLyrics();
+  soundboard.showVolume(engine.soundVolume ?? 100); // not while someone moves it
+  lyrics.moved();
+  lyrics.render();
   el('fairBtn').setAttribute('aria-pressed', String(engine.fairQueue));
   el('autoplayBtn').setAttribute('aria-pressed', String(engine.autoplay));
   el('secretBtn').setAttribute('aria-pressed', String(engine.secret));
-  el('soundClip').hidden = !latestListen?.available || engine.activeSource !== 'QUEUE' || !engine.currentTrack;
+  el('soundClip').hidden = !listening.info()?.available || engine.activeSource !== 'QUEUE' || !engine.currentTrack;
 
   renderSettings(engine);
-  wakeBars();
+  bars.wake();
 }
-
-const ICON = {
-  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
-  remove: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-  add: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-  next: '<path d="M4 7h9M4 12h6M4 17h6M17.5 7v10M14 13.5l3.5 3.5 3.5-3.5"/>',
-  heart: '<path d="M12 20s-7.5-4.4-7.5-10.1A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6C19.5 15.6 12 20 12 20z"/>',
-  done: '<polyline points="5 12.5 10 17.5 19 7"/>',
-  back: '<polyline points="14.5 5.5 8 12 14.5 18.5"/>',
-};
-const icon = (name) =>
-  `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
 
 /** A cover, if the track has one we may show (our own or https), else a quiet placeholder. */
 function cover(track) {
@@ -518,11 +309,6 @@ const askedBy = (track, by = track.requestedBy, when = '') =>
 const heart = (key) => (me() ? `<button class="row-icon-btn heart" data-like="${escapeHtml(key)}" type="button">${icon('heart')}</button>` : '');
 const nextBtn = (key, title) => `<button class="row-icon-btn" data-next="${escapeHtml(key)}" type="button" aria-label="Play ${escapeHtml(title)} next" title="Play next">${icon('next')}</button>`;
 const addBtn = (key, title) => `<button class="row-icon-btn" data-add="${escapeHtml(key)}" type="button" aria-label="Add ${escapeHtml(title)} to the queue" title="Add to the queue">${icon('add')}</button>`;
-
-/** 21:46, the way this device writes it. */
-const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Admins remove any song, everyone else their own (the server checks it too). */
 const mayRemove = (item) =>
@@ -602,6 +388,10 @@ function renderSettings(engine) {
 
   const stream = engine.currentTrack?.streamInfo;
   el('audioDesc').textContent = [stream?.engine, stream?.bitrate, engine.pipeline.codec, `${engine.pipeline.ramMb} MB RAM`].filter(Boolean).join(' · ');
+
+  const { bitrate, maxBitrate } = vc;
+  el('bitrateTip').hidden = !(vc.connected && bitrate < maxBitrate);
+  el('bitrateTip').textContent = `Better sound for free: your voice channel is set to ${bitrate / 1000} kbps, and this server allows ${maxBitrate / 1000}. In Discord: the cog beside the channel, then Bitrate.`;
 
   el('toggleVoiceBtn').textContent = vc.connected ? 'Leave' : 'Join';
   el('toggleEmptyBtn').textContent = vc.listeners.length === 0 ? 'Add listeners' : 'Empty channel';
@@ -701,7 +491,7 @@ function openTab(name) {
   loadFavourites();
   loadPlaylists();
   loadPlayed();
-  if (name === 'search' && searchedFor === null) searchFor('');
+  if (name === 'search') search.opened();
 }
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => openTab(tab.dataset.tab)));
 el('settingsBtn').addEventListener('click', () => openTab(root.dataset.tab === 'settings' ? 'queue' : 'settings'));
@@ -770,7 +560,7 @@ function seekTo(seconds, { wait = 0, hold = false } = {}) {
   seekTimer = setTimeout(async () => {
     const before = track.elapsed;
     track.elapsed = seekAt;
-    stateAt = performance.now();
+    lyrics.moved();
     seekAt = null;
     const res = await apiPost('/api/player/control', { action: 'seek', value: track.elapsed, actor: 'Web UI' });
     if (res.ok !== false) return;
@@ -875,51 +665,8 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// --- The search field: a link or a song you know goes into the queue, words give a list to choose from ---
-const isLink = (query) => /^(https?:\/\/|spotify:)/i.test(query);
-const choose = ({ value, kind }) => (kind === 'search' && !isLink(value) ? searchFor(value) : addToQueue(value));
-
-el('webQueueForm').addEventListener('submit', (e) => {
-  e.preventDefault();
-  choose(suggestions[suggestAt] ?? { value: el('webQueueInput').value.trim(), kind: 'search' });
-});
-
-let searchedFor = null; // the search whose songs show ('' for the ones you know)
-
-async function searchFor(query) {
-  const input = el('webQueueInput');
-  closeSuggestions();
-  if (!query && searchedFor) return; // an empty field: what was found stays
-  if (query) input.value = query;
-  if (oneColumn.matches) input.blur(); // the keyboard makes room for the songs
-  searchedFor = query;
-  if (root.dataset.tab !== 'search') openTab('search');
-  const ask = (more) =>
-    fetch(`/api/search?${new URLSearchParams({ q: query, user: currentUser, ...more })}`).then((r) => r.json()).catch(() => ({ error: 'Connection lost. Try again in a moment.' }));
-  const youTube = query && ask();
-  // The songs you know are there at once; YouTube takes a few seconds.
-  const { known = [] } = await ask({ only: 'known' });
-  if (query === searchedFor) renderResults(query, known);
-  if (!query) return;
-  const res = await youTube;
-  if (query !== searchedFor) return;
-  if (!res.ok) searchedFor = null; // asked again next time
-  renderResults(query, known, res.found ?? [], res.ok ? `Nothing found for "${query}".` : res.error);
-  // Type, Enter, Enter: the first song is ready to be added.
-  if (!oneColumn.matches && [input, document.body].includes(document.activeElement)) el('searchList').querySelector('[data-add]')?.focus();
-}
-
-function renderResults(query, known, found = null, nothing = '') {
-  const rows = (songs) => songs.map((s) => songRow(s, { actions: heart(s.key) + nextBtn(s.key, s.title) + addBtn(s.key, s.title) })).join('');
-  const others = found?.filter((s) => !known.some((k) => k.key === s.key));
-  const note = (text) => `<li class="queue-note">${escapeHtml(text)}</li>`;
-  el('searchList').innerHTML = [
-    known.length ? `<li class="queue-heading">${query ? 'Played before' : 'Songs you know'}</li>${rows(known)}` : '',
-    query ? `<li class="queue-heading">YouTube</li>${!found ? note('Searching…') : others.length ? rows(others) : note(nothing)}` : '',
-    !query && !known.length ? note('Type a song or an artist, or paste a YouTube or Spotify link.') : '',
-  ].join('');
-  markLiked();
-}
+const added = (tracks = []) => (tracks.length === 1 ? `Added ${tracks[0].title}.` : `Added ${tracks.length} songs.`);
+const search = createSearch({ user: () => currentUser, say, apiPost, added, songRow, heart, nextBtn, addBtn, markLiked, openTab });
 
 // The buttons of a song, in any list.
 document.addEventListener('click', async ({ target }) => {
@@ -943,106 +690,11 @@ document.addEventListener('click', async ({ target }) => {
   btn.disabled = false;
 });
 
-async function addToQueue(query) {
-  const input = el('webQueueInput');
-  closeSuggestions();
-  if (!query || input.readOnly) return; // still busy with the one before
-  input.value = query;
-  input.readOnly = true;
-  if (await add(query)) input.value = ''; // what was typed stays when it failed
-  input.readOnly = false;
-}
-
-/** Resolving a real track takes a few seconds, and can fail. */
-async function add(query) {
-  say('Searching…');
-  const res = await apiPost('/api/queue/add', { query, user: currentUser });
-  if (res.ok) say(added(res.added));
-  return res.ok;
-}
-const added = (tracks = []) => (tracks.length === 1 ? `Added ${tracks[0].title}.` : `Added ${tracks.length} songs.`);
-
-// --- Suggestions while typing: your favourites and recent songs first, then YouTube's ---
-let suggestions = [];
-let suggestAt = -1; // the highlighted suggestion, or -1 for what was typed
-let suggestAsked = 0; // only the newest answer is shown
-let suggestTimer = null;
-const SUGGEST_MARK = { favorite: '♥', recent: '↺', search: '' };
-
-function closeSuggestions() {
-  suggestions = [];
-  suggestAt = -1;
-  suggestAsked += 1;
-  el('suggestList').hidden = true;
-  el('webQueueInput').setAttribute('aria-expanded', 'false');
-  el('webQueueInput').removeAttribute('aria-activedescendant');
-}
-
-function showSuggestions(items) {
-  suggestions = items;
-  suggestAt = -1;
-  const list = el('suggestList');
-  list.innerHTML = items
-    .map((s, i) => `<li role="option" id="suggest-${i}" data-suggest="${i}" class="suggest-${s.kind}">`
-      + `<span class="suggest-mark" aria-hidden="true">${SUGGEST_MARK[s.kind] ?? ''}</span>`
-      + `<span class="suggest-label">${escapeHtml(s.label)}</span>`
-      + (s.detail ? `<span class="suggest-detail">${escapeHtml(s.detail)}</span>` : '')
-      + '</li>')
-    .join('');
-  list.hidden = !items.length;
-  el('webQueueInput').setAttribute('aria-expanded', String(Boolean(items.length)));
-}
-
-function highlightSuggestion(index) {
-  suggestAt = index;
-  for (const row of el('suggestList').children) row.classList.toggle('active', Number(row.dataset.suggest) === index);
-  const input = el('webQueueInput');
-  if (index >= 0) input.setAttribute('aria-activedescendant', `suggest-${index}`);
-  else input.removeAttribute('aria-activedescendant');
-}
-
-async function askSuggestions() {
-  const asked = ++suggestAsked;
-  const q = el('webQueueInput').value.slice(0, 100);
-  const params = new URLSearchParams({ q, user: currentUser });
-  const res = await fetch(`/api/suggest?${params}`).then((r) => r.json()).catch(() => null);
-  if (asked !== suggestAsked || document.activeElement !== el('webQueueInput')) return;
-  showSuggestions(res?.items ?? []);
-}
-
-el('webQueueInput').addEventListener('input', () => {
-  clearTimeout(suggestTimer);
-  suggestTimer = setTimeout(askSuggestions, 150);
-});
-el('webQueueInput').addEventListener('focus', ({ target }) => {
-  target.select(); // the search before makes way for the next one
-  if (!target.value && root.dataset.tab !== 'search') askSuggestions(); // the songs you know, unless the page shows them
-});
-el('webQueueInput').addEventListener('blur', () => setTimeout(closeSuggestions, 120));
-el('webQueueInput').addEventListener('keydown', (e) => {
-  if (el('suggestList').hidden) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault();
-    const step = e.key === 'ArrowDown' ? 1 : -1;
-    highlightSuggestion(Math.max(-1, Math.min(suggestions.length - 1, suggestAt + step)));
-  } else if (e.key === 'Escape') {
-    e.stopPropagation(); // the first one only closes the list, the next one leaves the field
-    closeSuggestions();
-  }
-});
-// mousedown, not click: it comes before the field loses focus.
-el('suggestList').addEventListener('mousedown', (e) => {
-  const row = e.target.closest('[data-suggest]');
-  if (!row) return;
-  e.preventDefault();
-  choose(suggestions[Number(row.dataset.suggest)]);
-});
-
 el('queueList').addEventListener('click', (e) => {
   const quickBtn = e.target.closest('[data-quick-add]');
   if (quickBtn) {
     quickBtn.disabled = true; // one song per click, however long it takes
-    add(quickBtn.dataset.quickAdd).then(() => (quickBtn.disabled = false));
+    search.add(quickBtn.dataset.quickAdd).then(() => (quickBtn.disabled = false));
     return;
   }
   if (e.target.closest('[data-q-favorites]')) {
@@ -1177,78 +829,10 @@ el('toggleEmptyBtn').addEventListener('click', () => {
   apiPost('/api/voice/listeners', { listeners: next });
 });
 
-// --- Lyrics: the song's lines in the stage, the current one lit, as the song plays ---------
-let lyricsOn = stored.get('fleetsound-lyrics') === 'on';
-let lyricsFor; // the track id the shown lines belong to
-let lyricLines = [];
-let litLine = -1;
-let stateAt = performance.now(); // when the last elapsed time arrived, to move between ticks
-
-function songSeconds() {
-  const t = latestState?.currentTrack;
-  if (!t) return 0;
-  return t.elapsed + (latestState.isPlaying ? (performance.now() - stateAt) / 1000 : 0);
-}
-
-async function loadLyrics() {
-  const id = latestState?.currentTrack?.id ?? null;
-  if (!lyricsOn || id === lyricsFor) return;
-  lyricsFor = id;
-  lyricLines = [];
-  litLine = -1;
-  const box = el('lyrics');
-  box.innerHTML = id ? '<p class="lyrics-note">Looking for lyrics…</p>' : '<p class="lyrics-note">Nothing playing.</p>';
-  if (!id) return;
-  const res = await fetch('/api/lyrics').then((r) => r.json()).catch(() => null);
-  if (!res?.ok && id === lyricsFor) {
-    lyricsFor = undefined; // asked again with the next change, or once the connection is back
-    box.innerHTML = '<p class="lyrics-note">Could not load the lyrics.</p>';
-    return;
-  }
-  if (res?.trackId !== lyricsFor) return; // the song changed meanwhile
-  lyricLines = res.lines ?? [];
-  box.innerHTML = lyricLines.length
-    ? lyricLines.map((l) => `<p data-at="${l.at}">${escapeHtml(l.text)}</p>`).join('')
-    : '<p class="lyrics-note">No lyrics found for this song.</p>';
-  box.scrollTop = 0;
-}
-
-function showLyrics(on) {
-  lyricsOn = on;
-  stored.set('fleetsound-lyrics', on ? 'on' : 'off');
-  el('lyricsBtn').setAttribute('aria-pressed', String(on));
-  el('stage').classList.toggle('show-lyrics', on);
-  el('lyrics').hidden = !on;
-  lyricsFor = undefined;
-  loadLyrics();
-}
-
-// The lit line follows the song; the view scrolls it to the middle, gently.
-setInterval(() => {
-  if (!lyricsOn || !lyricLines.length) return;
-  const now = songSeconds();
-  let index = -1;
-  while (index + 1 < lyricLines.length && lyricLines[index + 1].at <= now) index += 1;
-  if (index === litLine) return;
-  const rows = el('lyrics').children;
-  rows[litLine]?.classList.remove('lit');
-  litLine = index;
-  const row = rows[index];
-  if (!row) return;
-  row.classList.add('lit');
-  const box = el('lyrics');
-  box.scrollTo({ top: row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
-}, 200);
-
-el('lyricsBtn').addEventListener('click', () => showLyrics(!lyricsOn));
-el('lyrics').addEventListener('click', (e) => {
-  const row = e.target.closest('[data-at]');
-  if (row) seekTo(Number(row.dataset.at));
-});
+const lyrics = createLyrics({ state: () => latestState, seekTo });
 
 // --- Intros and favourites: yours, as a signed-in member (or who you send as, in the simulation) ---
 const me = () => viewerKey ?? (latestState?.mode === 'simulation' ? currentUser : null);
-const songKey = (t) => (/^https:\/\//.test(t.sourceUrl ?? '') ? t.sourceUrl : `${t.artist}|${t.title}`.toLowerCase());
 
 // Own keys only: a member called "constructor" must not find Object's.
 const myProfile = () => (Object.hasOwn(profiles, me() ?? '') ? profiles[me()] : { intro: null, outro: null, liked: [] });
@@ -1274,9 +858,10 @@ function renderMine() {
   like.title = liked ? 'In your favourites · remove' : 'Save to your favourites';
   like.setAttribute('aria-label', like.title);
 
-  const options = ['', ...sounds.map((s) => s.name).sort()];
+  const names = soundboard.list().map((s) => s.name).sort();
+  const options = ['', ...names];
   for (const which of ['intro', 'outro']) {
-    el(`${which}Pick`).hidden = !me() || !sounds.length;
+    el(`${which}Pick`).hidden = !me() || !names.length;
     const select = el(`${which}Select`);
     if (select.dataset.options !== options.join('|')) {
       select.dataset.options = options.join('|');
@@ -1396,7 +981,6 @@ async function loadPlayed(older = false) {
   renderPlayed();
 }
 
-const HOUR = 3600 * 1000;
 /** The evening a song belongs to: the small hours are still the day before. */
 const eveningOf = (at) => new Date(at - 6 * HOUR).toDateString();
 function eveningName(at) {
@@ -1406,11 +990,6 @@ function eveningName(at) {
   const recent = now - at < 6 * 24 * HOUR;
   return new Date(at - 6 * HOUR).toLocaleDateString('en-GB', recent ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' });
 }
-const longTime = (seconds) => {
-  const minutes = Math.round(seconds / 60);
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-};
-
 /** Everyone who picked something, and who picked the most. */
 function pickers(evening) {
   const count = new Map();
@@ -1506,285 +1085,11 @@ el('featureList').addEventListener('click', async ({ target }) => {
   if (res.ok) say('The history is erased.');
 });
 
-// --- The soundboard: pads, the most used first. The order only changes with the list, never under a finger ---
-function renderSounds(next = sounds) {
-  sounds = next;
-  renderMine();
-  el('soundCount').textContent = sounds.length;
-  // The field finds a sound as you type, and names a new one when you add a file.
-  const search = el('soundName').value.trim().toLowerCase();
-  const found = sounds.filter((s) => s.name.includes(search)).sort((a, b) => b.plays - a.plays || a.name.localeCompare(b.name));
-  el('soundGrid').innerHTML = found.length
-    ? found.map(({ name, emoji }, i) => `
-      <button class="pad" type="button" data-sound="${escapeHtml(name)}" style="--hue:${hueOf(name)}" title="${escapeHtml(name)}">
-        <span class="pad-emoji" aria-hidden="true">${escapeHtml(emoji ?? '🔊')}</span>
-        <span class="pad-name">${escapeHtml(name)}</span>${i < 9 ? `<kbd class="key-hint" aria-hidden="true">${i + 1}</kbd>` : ''}
-      </button>`).join('')
-    : `<p class="sound-empty">${sounds.length
-      ? `No sound called "${escapeHtml(search)}". Add a file to make it one.`
-      : 'No sounds yet. Add a short clip: anything up to 15 seconds.'}</p>`;
-}
-
-/** Someone played a sound: their face on its pad, or a message where the pad is not in view. */
-function flashSound({ name, by }) {
-  const pad = [...el('soundGrid').children].find((b) => b.dataset.sound === name);
-  if (!pad?.offsetParent) {
-    if (!undoToken && !el('status').textContent.endsWith('…')) say(`${by} played ${name}.`);
-    return;
-  }
-  pad.querySelector('.face')?.remove();
-  pad.insertAdjacentHTML('beforeend', face(by));
-  pad.classList.add('playing');
-  clearTimeout(pad.flash);
-  pad.flash = setTimeout(() => {
-    pad.classList.remove('playing');
-    pad.querySelector('.face')?.remove();
-  }, 1800);
-}
-
-el('soundName').addEventListener('input', () => renderSounds());
-el('soundAdd').addEventListener('click', () => el('soundFile').click());
-el('soundFile').addEventListener('change', (e) => {
-  newSound(e.target.files[0]);
-  e.target.value = '';
-});
-// The last half minute of the song that plays, in the window where a sound is cut.
-el('soundClip').addEventListener('click', async () => {
-  const { title } = latestState.currentTrack;
-  el('soundClip').disabled = true;
-  say('Cutting it out of the song…');
-  const res = await fetch('/api/clip').catch(() => null);
-  const clip = res?.ok ? await res.blob().catch(() => null) : null;
-  el('soundClip').disabled = false;
-  if (!clip) return say((await res?.json().catch(() => null))?.error ?? 'Connection lost. Try again in a moment.');
-  say();
-  newSound(new File([clip], `${title}.mp3`, { type: 'audio/mpeg' }), { recent: true });
-});
-el('soundEditBtn').addEventListener('click', ({ target }) => {
-  const on = el('view-sounds').classList.toggle('editing'); // now a pad opens its own window
-  target.setAttribute('aria-pressed', String(on));
-  target.textContent = on ? 'Done' : 'Edit';
-});
-
-// --- The window of a sound: a new one from a file (which part, its name and emoji), or the emoji of one there is ---
-const MAX_SOUND_SECONDS = 15;
-const MAX_SOUND_BYTES = 5 * 1024 * 1024;
-let soundFile = null; // the file a new sound comes from
-let soundData = null; // the same, decoded; null when this browser can't
-let preview = null; // { context, source } while the chosen part plays
-
-function openSoundDialog(title, { name = '', emoji = '' }) {
-  const isNew = Boolean(soundFile);
-  el('soundDialogTitle').textContent = title;
-  el('soundTitle').value = name;
-  el('soundTitle').disabled = !isNew;
-  el('soundEmoji').value = emoji ?? '';
-  el('soundRemove').hidden = isNew;
-  el('soundSave').textContent = isNew ? 'Add' : 'Save';
-  el('soundSave').disabled = false;
-  el('soundError').textContent = '';
-  for (const id of ['cut', 'cutLine', 'cutNote']) el(id).hidden = true;
-  if (!el('soundDialog').open) el('soundDialog').showModal();
-}
-
-/** `recent`: a clip of the song, of which the end is what someone just heard. */
-async function newSound(file, { recent = false } = {}) {
-  if (!file) return;
-  if (file.size > MAX_SOUND_BYTES) return say('That file is too large: 5 MB at most.');
-  soundFile = file;
-  soundData = null;
-  const typed = el('soundName').value.trim();
-  openSoundDialog('New sound', { name: (typed || file.name.replace(/\.[^.]+$/, '')).replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 32) });
-  const data = await file.arrayBuffer().then((bytes) => new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)).catch(() => null);
-  if (soundFile !== file) return; // closed meanwhile, or another file
-  soundData = data;
-  el('cut').hidden = el('cutLine').hidden = !data;
-  el('cutNote').hidden = Boolean(data);
-  if (!data) return;
-  el('cutStart').max = el('cutEnd').max = data.duration;
-  el('cutEnd').value = recent ? data.duration : Math.min(data.duration, MAX_SOUND_SECONDS);
-  el('cutStart').value = recent ? Math.max(0, data.duration - 8) : 0;
-  drawCut();
-  showCut();
-}
-
-/** The file's loudness, as bars. */
-function drawCut() {
-  const canvas = el('cutWave');
-  const pen = canvas.getContext('2d');
-  const samples = soundData.getChannelData(0);
-  const BARS = 144;
-  const step = Math.max(1, Math.floor(samples.length / BARS));
-  const heights = Array.from({ length: BARS }, (_, b) => {
-    let peak = 0;
-    for (let i = b * step; i < (b + 1) * step; i += 8) peak = Math.max(peak, Math.abs(samples[i] ?? 0));
-    return peak;
-  });
-  const loudest = Math.max(...heights, 0.01);
-  pen.clearRect(0, 0, canvas.width, canvas.height);
-  pen.fillStyle = getComputedStyle(root).getPropertyValue('--ink');
-  heights.forEach((h, b) => {
-    const height = Math.max(4, (h / loudest) * (canvas.height - 24));
-    pen.fillRect((b * canvas.width) / BARS, (canvas.height - height) / 2, 3, height);
-  });
-}
-
-const cutRange = () => [Number(el('cutStart').value), Number(el('cutEnd').value)];
-
-/** Keeps the part between 0.2 and 15 seconds: the other end comes along when it must. */
-function showCut(moved) {
-  let [start, end] = cutRange();
-  if (moved === 'cutStart') {
-    start = Math.min(start, end - 0.2);
-    end = Math.min(end, start + MAX_SOUND_SECONDS);
-  } else {
-    end = Math.max(end, start + 0.2);
-    start = Math.max(start, end - MAX_SOUND_SECONDS);
-  }
-  el('cutStart').value = start;
-  el('cutEnd').value = end;
-  el('cut').style.setProperty('--start', start / soundData.duration);
-  el('cut').style.setProperty('--end', end / soundData.duration);
-  el('cutText').textContent = `${(end - start).toFixed(1)} of ${soundData.duration.toFixed(1)} seconds`;
-}
-for (const id of ['cutStart', 'cutEnd']) {
-  el(id).addEventListener('input', () => {
-    stopPreview();
-    showCut(id);
-  });
-}
-
-function stopPreview() {
-  preview?.close();
-  preview = null;
-  el('cutPlay').textContent = 'Play';
-}
-el('cutPlay').addEventListener('click', () => {
-  if (preview) return stopPreview();
-  const [start, end] = cutRange();
-  preview = new AudioContext();
-  const source = preview.createBufferSource();
-  source.buffer = soundData;
-  source.connect(preview.destination);
-  source.addEventListener('ended', stopPreview);
-  source.start(0, start, end - start);
-  el('cutPlay').textContent = 'Stop';
-});
-
-/** Sends the file with its name, emoji and part. */
-async function uploadSound(name, emoji) {
-  const [start, end] = soundData ? cutRange() : [0, MAX_SOUND_SECONDS];
-  const about = new URLSearchParams({ name, emoji, start: start.toFixed(2), length: (end - start).toFixed(2) });
-  try {
-    const res = await fetch(`/api/sounds/upload?${about}`, {
-      method: 'POST',
-      headers: { 'Content-Type': soundFile.type || 'audio/mpeg' },
-      body: soundFile,
-    });
-    if (res.status === 401) location.assign('/');
-    const data = await res.json().catch(() => ({}));
-    return res.ok ? data : { ok: false, error: data.error || 'That did not work.' };
-  } catch {
-    return { ok: false, error: 'Connection lost. Try again in a moment.' };
-  }
-}
-
-el('soundForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const name = el('soundTitle').value.trim();
-  const emoji = el('soundEmoji').value.trim();
-  const isNew = Boolean(soundFile);
-  stopPreview();
-  el('soundSave').disabled = true;
-  el('soundError').textContent = '';
-  const res = isNew ? await uploadSound(name, emoji) : await post('/api/sounds/emoji', { name, emoji });
-  el('soundSave').disabled = false;
-  if (!res.ok) {
-    el('soundError').textContent = res.error;
-    return;
-  }
-  el('soundDialog').close();
-  if (!isNew) return;
-  say(`Added ${res.name}.`);
-  el('soundName').value = '';
-  renderSounds();
-});
-el('soundRemove').addEventListener('click', async () => {
-  const name = el('soundTitle').value;
-  if (!confirm(`Remove the sound "${name}"?`)) return;
-  const res = await post('/api/sounds/remove', { name });
-  if (res.ok) el('soundDialog').close();
-  else el('soundError').textContent = res.error;
-});
-el('soundCancel').addEventListener('click', () => el('soundDialog').close());
-el('soundDialog').addEventListener('close', () => {
-  stopPreview();
-  soundFile = soundData = null;
-});
-
-el('soundStop').addEventListener('click', () => apiPost('/api/sounds/stop'));
-
-// The soundboard's own volume (0–200%), shared by everyone like the music's.
-// While someone moves it (and until the server has the new value) the server's state
-// doesn't move it back. Only the server's state writes its value: writing it while it is
-// being moved can keep some browsers from firing "change" at all.
-let soundVolumeBusy = false;
-function paintSoundVolume(value) {
-  el('soundVolume').style.setProperty('--vol', `${value / 2}%`);
-  el('soundVolumeValue').textContent = `${value}%`;
-}
-function showSoundVolume(value) {
-  if (soundVolumeBusy) return;
-  el('soundVolume').value = value;
-  paintSoundVolume(value);
-}
-let soundVolumeSent = null; // the value on its way to the server
-async function saveSoundVolume() {
-  const value = Number(el('soundVolume').value);
-  if (value === soundVolumeSent) return; // "change" and the release both ask: once is enough
-  soundVolumeSent = value;
-  soundVolumeBusy = true;
-  const res = await apiPost('/api/sounds/volume', { value });
-  soundVolumeBusy = false;
-  soundVolumeSent = null;
-  showSoundVolume(res.ok ? res.soundVolume : latestState?.soundVolume ?? 100);
-}
-el('soundVolume').addEventListener('pointerdown', () => (soundVolumeBusy = true));
-el('soundVolume').addEventListener('input', (e) => {
-  soundVolumeBusy = true;
-  paintSoundVolume(Number(e.target.value));
-});
-// "change" is the browser's own signal; a release anywhere (also off the slider) saves too.
-el('soundVolume').addEventListener('change', saveSoundVolume);
-window.addEventListener('pointerup', () => {
-  if (!soundVolumeBusy) return;
-  setTimeout(() => {
-    if (Number(el('soundVolume').value) !== (latestState?.soundVolume ?? 100)) saveSoundVolume();
-    else if (soundVolumeSent === null) soundVolumeBusy = false;
-  }, 50); // after the browser's own "change", if it sends one
-});
-el('soundGrid').addEventListener('click', (e) => {
-  const name = e.target.closest('[data-sound]')?.dataset.sound;
-  if (!name) return;
-  if (soundView.classList.contains('editing')) openSoundDialog('Edit sound', sounds.find((s) => s.name === name));
-  else apiPost('/api/sounds/play', { name });
-});
-const soundView = el('view-sounds');
-soundView.addEventListener('dragover', (e) => {
-  e.preventDefault();
-  soundView.classList.add('dragging');
-});
-soundView.addEventListener('dragleave', () => soundView.classList.remove('dragging'));
-soundView.addEventListener('drop', (e) => {
-  e.preventDefault();
-  soundView.classList.remove('dragging');
-  newSound(e.dataTransfer.files[0]);
-});
+const soundboard = createSoundboard({ state: () => latestState, say, canUndo: () => Boolean(undoToken), apiPost, post, face, changed: () => renderMine() });
 
 // Initial waveform & SSE stream
-buildWaveform('idle');
-if (lyricsOn) showLyrics(true);
-wakeBars();
+bars.build('idle');
+bars.wake();
 
 /** The signed-in Discord member: a small menu with their name and the way out. Hidden without a Discord login. */
 function renderViewer() {
@@ -1825,9 +1130,9 @@ function connectEvents() {
     viewerKey = viewer?.id || viewer?.name || null;
     profiles = snap.profiles ?? {};
     renderViewer();
-    renderListen(snap.listen);
+    listening.render(snap.listen);
     plays = null; // read anew: what is kept may have changed
-    renderSounds(snap.sounds);
+    soundboard.render(snap.sounds);
     el('version').textContent = snap.version ? `v${snap.version}` : '';
     renderFeatures(snap.features);
     renderEngine(snap.engine);
@@ -1843,19 +1148,19 @@ function connectEvents() {
     if (track?.id !== id) return;
     track.elapsed = elapsed;
     latestState.isPlaying = isPlaying;
-    stateAt = performance.now();
+    lyrics.moved();
     renderProgress(track);
   });
-  on('levels', receiveLevels);
-  on('sounds', renderSounds);
-  on('sound', flashSound);
+  on('levels', bars.receive);
+  on('sounds', soundboard.render);
+  on('sound', soundboard.flash);
   on('profiles', (next) => {
     profiles = next;
     renderMine();
   });
   on('notice', ({ text }) => say(text));
   on('playlists', loadPlaylists);
-  on('listeners', (listeners) => renderListen({ ...latestListen, listeners }));
+  on('listeners', (listeners) => listening.render({ ...listening.info(), listeners }));
   on('discord', renderDiscordMessages);
   on('log', prependLog);
   events.addEventListener('error', () => {

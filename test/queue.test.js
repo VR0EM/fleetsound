@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { EventBus } from '../src/core/eventBus.js';
 import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
 import { SpotifyAdapter } from '../src/adapters/spotifyAdapter.js';
-import { AudioEngine, fairIndex } from '../src/core/audioEngine.js';
+import { AudioEngine, fairIndex, MAX_QUEUE } from '../src/core/audioEngine.js';
 
 function engine() {
   const eventBus = new EventBus();
@@ -81,4 +81,30 @@ test('autoplay skips other uploads, covers and remixes of what just played', asy
   e.skip();
   await wait(1200);
   assert.equal(e.queue[0]?.title, 'The Doors - People Are Strange (Official Audio)', 'another artist first');
+});
+
+test('a full queue takes no more, and says how much room there is', async () => {
+  const engine = new AudioEngine({ eventBus: new EventBus(), ytDlp: new YtDlpAdapter(new EventBus()), spotify: new SpotifyAdapter(new EventBus()), config: { mode: 'simulation', autoDisconnectSeconds: 60 } });
+  try {
+    const songs = (n) => Array.from({ length: n }, (_, i) => ({ title: `Song ${i}`, artist: 'x', duration: 100 }));
+    engine.enqueueSaved(songs(100), 'Sam'); // one of them plays
+    engine.enqueueSaved(songs(100), 'Sam');
+    engine.enqueueSaved(songs(90), 'Sam');
+    assert.throws(() => engine.enqueueSaved(songs(20), 'Sam'), /room for 11 more/);
+    engine.enqueueSaved(songs(11), 'Sam');
+    assert.equal(engine.queue.length, MAX_QUEUE);
+    await assert.rejects(engine.enqueue('lofi', 'Sam'), /queue is full/);
+    engine.skip('Sam');
+    await engine.enqueue('lofi', 'Sam');
+  } finally {
+    engine.destroy();
+  }
+});
+
+test('knows what the voice channel is set to, for the tip in the settings', () => {
+  const engine = new AudioEngine({ eventBus: new EventBus(), ytDlp: new YtDlpAdapter(new EventBus()), spotify: new SpotifyAdapter(new EventBus()), config: { mode: 'simulation', autoDisconnectSeconds: 60 } });
+  engine.setBitrate(64_000, 96_000);
+  const { bitrate, maxBitrate } = engine.getState().voiceChannel;
+  assert.deepEqual([bitrate, maxBitrate], [64_000, 96_000]);
+  engine.destroy();
 });

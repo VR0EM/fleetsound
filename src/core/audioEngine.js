@@ -5,6 +5,7 @@ export const LOOP_MODES = ['off', 'track', 'queue'];
 
 const NOT_IN_VOICE = 'FleetSound is not in a voice channel. Bring it to yours first, or use /join in Discord.';
 const MAX_HISTORY = 100;
+export const MAX_QUEUE = 300; // some fifteen hours, and every open page gets it with each change
 export const AUTOPLAY = 'Autoplay'; // who "requested" the songs autoplay picks
 // This many songs in a row that will not play: it is not the songs, so the queue waits.
 const GIVE_UP_AFTER = 3;
@@ -220,6 +221,13 @@ export class AudioEngine {
     return { ok: true };
   }
 
+  /** What the voice channel is set to, and the most the server allows (bits per second), for the tip in the settings. */
+  setBitrate(bitrate, maxBitrate) {
+    if (this.voiceChannel.bitrate === bitrate && this.voiceChannel.maxBitrate === maxBitrate) return;
+    Object.assign(this.voiceChannel, { bitrate, maxBitrate });
+    this.#broadcast();
+  }
+
   #forgetListeners() {
     this.voiceChannel.listeners = [];
     this.voiceChannel.avatars = [];
@@ -284,6 +292,7 @@ export class AudioEngine {
       throw new UserError('Query or URL cannot be empty.');
     }
     this.#needVoice();
+    this.#needRoom(1); // before a lookup is started
     const { tracks } = await this.lookUp(input, requestedBy, { origin: sourceHint === 'web_ui' ? 'web_ui' : 'youtube' });
     return this.#queueUp(tracks, requestedBy, requesterId);
   }
@@ -340,7 +349,13 @@ export class AudioEngine {
     return this.skip(actor, actorId);
   }
 
+  #needRoom(count) {
+    const room = Math.max(0, MAX_QUEUE - this.queue.length);
+    if (count > room) throw new UserError(room ? `The queue has room for ${room} more, and that is ${count} songs.` : `The queue is full (${MAX_QUEUE} songs). Let some play first.`);
+  }
+
   #queueUp(addedTracks, requestedBy, requesterId, next = false) {
+    this.#needRoom(addedTracks.length);
     if (this.activeSource === 'IDLE') this.#refused = []; // a new start: what would not play before stays gone
     for (const track of addedTracks) {
       if (requesterId) track.requesterId = requesterId;

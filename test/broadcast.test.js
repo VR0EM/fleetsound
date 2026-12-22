@@ -30,6 +30,7 @@ test('encodes to MP3 from the PCM Discord gets', () => {
   const args = encoderArgs();
   assert.deepEqual(args.slice(args.indexOf('-f'), args.indexOf('-f') + 2), ['-f', 's16le']);
   assert.ok(args.includes('libmp3lame'));
+  assert.ok(args.includes('320k'));
 });
 
 test('runs the encoder only while someone listens, and shares it', () => {

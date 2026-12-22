@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.0 (2026-12-22)
+
+Better search, better sound in the browser, and fewer songs passed over.
+
+- **The song itself in the search results, too.** A search in the web remote shows the studio version from YouTube Music on top, marked as such, with YouTube's videos below it.
+- **Another version when YouTube refuses one.** A song that will not download after three tries is played from another upload of the same song, about as long, instead of being passed over.
+- **Listening along sounds better:** 320 kbps instead of 192. That is some 145 MB an hour.
+- **Searching stays fair.** When it is busy, whoever has nothing running goes first, and one person can't take every place.
+- **The queue takes 300 songs,** and says how much room there is.
+- **A tip in the settings** when your voice channel is set to a lower bitrate than your server allows.
+- The web remote's code is split into parts, each with one job.
+
 ## 1.7.0 (2026-12-22)
 
 The song itself instead of its video, and a tighter door.

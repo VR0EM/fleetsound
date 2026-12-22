@@ -48,6 +48,17 @@ test('a gate lets a few in, keeps a short line and refuses the rest, also after 
   assert.equal(most, 2);
 });
 
+test('one person can not keep the others out: they have a share, and wait behind who has nothing running', async () => {
+  const gate = new Gate(2, 10, 'Busy.', 4);
+  const order = [];
+  const job = (name) => async () => { order.push(name); await wait(5); };
+  const eve = [1, 2, 3, 4, 5].map((n) => gate.run(job(`eve${n}`), 'Eve'));
+  const sam = gate.run(job('sam'), 'Sam');
+  const done = await Promise.allSettled([...eve, sam]);
+  assert.deepEqual(done.map((d) => d.status === 'fulfilled'), [true, true, true, true, false, true]);
+  assert.deepEqual(order, ['eve1', 'eve2', 'sam', 'eve3', 'eve4']);
+});
+
 test('thirty lookups at once are never more than three yt-dlps', async (t) => {
   const dir = tmpDir(t);
   const binary = path.join(dir, 'yt-dlp');
@@ -60,7 +71,7 @@ rmdir "${dir}/run-$$"
 echo '{"title":"x","duration":10,"webpage_url":"https://www.youtube.com/watch?v=aaaaaaaaaaa","entries":[]}'
 `, { mode: 0o755 });
   const ytDlp = new YtDlpLive(new EventBus(), path.join(dir, 'none'), binary);
-  const asks = Array.from({ length: 30 }, (_, i) => (i % 2 ? ytDlp.search(`song ${i}`) : ytDlp.resolveQuery(`https://youtu.be/aaaaaaaaa${10 + i}`, 'Eve')));
+  const asks = Array.from({ length: 30 }, (_, i) => ytDlp.resolveQuery(`https://youtu.be/aaaaaaaaa${10 + i}`, `Person ${i % 10}`));
   const done = await Promise.allSettled(asks);
   const refused = done.filter((d) => d.status === 'rejected');
   assert.equal(refused.length, 7, '3 run and 20 wait');

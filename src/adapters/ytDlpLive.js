@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 
 import { UserError } from '../core/errors.js';
 import { Gate } from '../core/gate.js';
+import { cleanTrack } from '../core/titles.js';
 
 const run = promisify(execFile);
 
@@ -65,6 +66,7 @@ const ONLY_YOUTUBE = ['--ies', 'youtube.*'];
 // Every lookup is a yt-dlp process of about 50 MB: a few at once, a short line, then "busy".
 const LOOKUPS_AT_ONCE = 3;
 const LOOKUPS_WAITING = 20;
+const LOOKUPS_EACH = 8; // of one person, so there is always room for someone else
 const MAX_DOWNLOADS_REACHED = 101; // yt-dlp's exit code once --max-downloads is hit
 
 // With a cookies.txt, yt-dlp is signed in as its owner: Watch later, liked videos and the
@@ -92,6 +94,9 @@ export function targetFor(input) {
 // the music. YouTube Music has the song itself, so searches look there first.
 const STUDIO_SLACK_S = 5; // a song's length may differ this much from what Spotify says
 const STUDIO_DEPTH = 2;
+// For a song YouTube keeps refusing: another upload of it, that may differ this much in length.
+const OTHER_SLACK_S = 15;
+const OTHER_VERSIONS = 2;
 const studioTarget = (query) => `https://music.youtube.com/search?q=${encodeURIComponent(query)}#songs`;
 
 /** Words to compare by: no accents, apostrophes or capitals. */
@@ -123,6 +128,15 @@ const songsIn = (listing) =>
       sourceUrl: `https://www.youtube.com/watch?v=${e.id}`,
     }));
 
+/** A video that was looked up, as a song. */
+const asSong = (video) => ({
+  title: video.title,
+  artist: video.artist || video.uploader || video.channel || 'YouTube',
+  duration: Math.round(video.duration),
+  thumbnail: video.thumbnail,
+  sourceUrl: video.webpage_url,
+});
+
 /** Real yt-dlp: resolves queries to tracks, and streams a track's audio. */
 export class YtDlpLive {
   constructor(eventBus, cookiesPath = '/data/cookies.txt', binary = 'yt-dlp') {
@@ -131,7 +145,7 @@ export class YtDlpLive {
     this.binary = binary;
     this.ytDlpVersion = 'unknown';
     this.lastCookieError = false;
-    this.lookups = new Gate(LOOKUPS_AT_ONCE, LOOKUPS_WAITING, 'FleetSound is busy looking up songs. Try again in a moment.');
+    this.lookups = new Gate(LOOKUPS_AT_ONCE, LOOKUPS_WAITING, 'FleetSound is busy looking up songs. Try again in a moment.', LOOKUPS_EACH);
     this.infos = new Map(); // track id -> { json, at }, see INFO_TTL_MS
   }
 
@@ -173,14 +187,14 @@ export class YtDlpLive {
     return [...ONLY_YOUTUBE, '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', ...filterArgs, ...cookieArgs];
   }
 
-  /** Runs a lookup, once there is room for it. */
-  #run(args, options) {
-    return this.lookups.run(() => run(this.binary, args, options));
+  /** Runs a lookup for `who`, once there is room for it. */
+  #run(args, who, options) {
+    return this.lookups.run(() => run(this.binary, args, options), who);
   }
 
-  async #ytDlp(args, options) {
+  async #ytDlp(args, who, options) {
     try {
-      const { stdout } = await this.#run([...this.#baseArgs(options), ...args], {
+      const { stdout } = await this.#run([...this.#baseArgs(options), ...args], who, {
         timeout: 45_000,
         maxBuffer: 32 * 1024 * 1024,
       });
@@ -225,7 +239,7 @@ export class YtDlpLive {
   async #resolvePlaylist(url, requestedBy, origin, max) {
     // A flat listing (entries only, filtered below), so no per-video filter or download limit.
     const info = parseJson(
-      await this.#ytDlp(['--flat-playlist', '--playlist-end', String(max), '--dump-single-json', '--', targetFor(url)], { filter: null })
+      await this.#ytDlp(['--flat-playlist', '--playlist-end', String(max), '--dump-single-json', '--', targetFor(url)], requestedBy, { filter: null })
     );
     const tracks = songsIn(info).map((song) => this.#track(song, requestedBy, origin, 'best audio'));
     if (!tracks.length) throw new UserError('That playlist has no playable videos.');
@@ -248,6 +262,7 @@ export class YtDlpLive {
         ...(this.#hasCookies() ? ['--cookies', this.cookiesPath] : []),
         '--', `https://www.youtube.com/watch?v=${id}&list=RD${id}`,
       ],
+      'Autoplay',
       { timeout: 45_000, maxBuffer: 8 * 1024 * 1024 }
     );
     return songsIn(parseJson(stdout))
@@ -255,17 +270,34 @@ export class YtDlpLive {
       .map((song) => this.#track(song, 'Autoplay', 'autoplay', 'best audio'));
   }
 
-  /** What YouTube finds for `query`, to choose from: one listing, no video is looked up. */
-  async search(query) {
+  /** What YouTube finds for `query`, in one listing: no video is looked up. */
+  async #videos(query, who) {
     const args = ['--flat-playlist', '--dump-single-json', '--', `ytsearch${SEARCH_RESULTS}:${query}`];
-    return songsIn(parseJson(await this.#ytDlp(args, { filter: null })));
+    return songsIn(parseJson(await this.#ytDlp(args, who, { filter: null })));
+  }
+
+  /** What there is for `query`, to choose from: the song itself first when YouTube Music has it (`studio`), then YouTube's videos. */
+  async search(query, who) {
+    const [song, videos] = await Promise.all([this.#studioVersion(query, who).catch(() => null), this.#videos(query, who)]);
+    if (!song?.duration || song.duration > MAX_TRACK_SECONDS) return videos;
+    const studio = { ...asSong(song), studio: true };
+    return [studio, ...videos.filter((v) => v.sourceUrl !== studio.sourceUrl)];
+  }
+
+  /** Other uploads of a song that YouTube refuses: about as long, and with every word of its name. */
+  async #otherVersions({ title, artist, duration, sourceUrl, requestedBy }) {
+    const song = cleanTrack({ title, artist });
+    const name = words(song.title);
+    const isIt = (v) => v.sourceUrl !== sourceUrl && Math.abs(v.duration - duration) <= OTHER_SLACK_S && name.every((w) => words(v.title).includes(w));
+    if (!name.length || !duration) return [];
+    return (await this.#videos(`${song.artist} ${song.title}`, requestedBy)).filter(isIt).slice(0, OTHER_VERSIONS);
   }
 
   /** The song itself on YouTube Music, as yt-dlp describes it, or null: then YouTube's own search is next. */
-  async #studioVersion(query) {
+  async #studioVersion(query, who) {
     if (/^\w+:\/\//.test(query)) return null;
     const args = [...this.#baseArgs(), '--playlist-end', '1', '--dump-json', '--', studioTarget(query)];
-    const { stdout } = await this.#run(args, { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }).catch((err) => {
+    const { stdout } = await this.#run(args, who, { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }).catch((err) => {
       if (err instanceof UserError) throw err; // too busy
       return err;
     });
@@ -284,10 +316,10 @@ export class YtDlpLive {
     if (isYouTubePlaylist(trimmed)) return this.#resolvePlaylist(trimmed, requestedBy, origin, max);
 
     const target = targetFor(trimmed);
-    let video = target.startsWith('ytsearch') ? await this.#studioVersion(trimmed) : null;
+    let video = target.startsWith('ytsearch') ? await this.#studioVersion(trimmed, requestedBy) : null;
     if (!video) {
       // One JSON line per video that passed the filter; --max-downloads 1 stops at the first.
-      const firstLine = (await this.#ytDlp(['--dump-json', '--', target])).split('\n').find((line) => line.trim());
+      const firstLine = (await this.#ytDlp(['--dump-json', '--', target], requestedBy)).split('\n').find((line) => line.trim());
       video = firstLine && parseJson(firstLine);
     }
     if (!video) throw new UserError(`No playable result for "${trimmed}" (livestreams and videos over 2 hours are skipped).`);
@@ -296,13 +328,7 @@ export class YtDlpLive {
 
     const kbps = Math.round(video.abr || 0);
     const track = this.#track(
-      {
-        title: video.title,
-        artist: video.artist || video.uploader || video.channel || 'YouTube',
-        duration: Math.round(video.duration),
-        thumbnail: video.thumbnail,
-        sourceUrl: video.webpage_url,
-      },
+      asSong(video),
       requestedBy,
       origin,
       kbps ? `${kbps}kbps ${video.acodec || ''}`.trim() : video.acodec || 'audio'
@@ -336,7 +362,8 @@ export class YtDlpLive {
    * YouTube refuses a download now and then (HTTP 403); a fresh yt-dlp run gets a new
    * URL and usually works, so a run that fails before any audio is retried.
    * A song still to be searched (from Spotify) is first looked for on YouTube Music, by its
-   * length, and only then among all videos.
+   * length, and only then among all videos. One that YouTube keeps refusing is played from
+   * another upload, when there is one.
    */
   stream(track, attempts = 3) {
     const stdout = new PassThrough();
@@ -346,13 +373,28 @@ export class YtDlpLive {
     const wanted = track.duration && track.sourceUrl.match(/^ytsearch\d*:(.+)$/s)?.[1];
     const length = `!is_live & duration>=${Math.round(track.duration) - STUDIO_SLACK_S} & duration<=${Math.round(track.duration) + STUDIO_SLACK_S}`;
 
-    const start = (left, { infoFile = null, studio = 0 } = {}) => {
+    let others = null; // other uploads, once this one was refused
+
+    /** After the last try: another upload, or the end. */
+    const giveUp = async (reason) => {
+      others ??= await this.#otherVersions(track).catch(() => []);
+      if (killed) return;
+      const other = others.shift();
+      if (other) {
+        this.eventBus.log('yt-dlp', `${reason}; playing another version of "${track.title}".`, 'warn');
+        return start(1, { url: other.sourceUrl });
+      }
+      this.eventBus.log('yt-dlp', reason, 'error');
+      stdout.end();
+    };
+
+    const start = (left, { infoFile = null, studio = 0, url = track.sourceUrl } = {}) => {
       let bytes = 0;
       let lastError = '';
       // The first try reuses the lookup if there is one; retries always look up afresh.
       const target = infoFile ? ['--load-info-json', infoFile]
         : studio ? ['--playlist-end', String(STUDIO_DEPTH), '--', studioTarget(wanted)]
-          : ['--', track.sourceUrl];
+          : ['--', url];
       child = spawn(this.binary, [...this.#baseArgs(studio ? { filter: length } : {}), '--quiet', '-o', '-', ...target], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -373,7 +415,9 @@ export class YtDlpLive {
           this.eventBus.log('yt-dlp', `${lastError || 'Download failed'}; retrying "${track.title}".`, 'warn');
           return start(left - 1);
         }
-        if (!ok) this.eventBus.log('yt-dlp', lastError || `yt-dlp exited with ${code}`, 'error');
+        const reason = lastError || `yt-dlp exited with ${code}`;
+        if (!ok && bytes === 0) return giveUp(reason);
+        if (!ok) this.eventBus.log('yt-dlp', reason, 'error');
         else if (bytes === 0) this.eventBus.log('yt-dlp', `No playable YouTube match for "${track.title}" (livestreams and videos over 2 hours are skipped).`, 'warn');
         stdout.end();
       };

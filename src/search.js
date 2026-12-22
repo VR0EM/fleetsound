@@ -18,11 +18,11 @@ export class Search {
   }
 
   /** The songs YouTube finds for `query`; asked once, also for people who search it at the same time. */
-  for(query) {
+  for(query, who) {
     const key = query.trim().toLowerCase();
     const known = this.#answers.get(key);
     if (known && this.now() - known.at < KEEP_MS) return known.songs;
-    const songs = this.ytDlp.search(query.trim());
+    const songs = this.ytDlp.search(query.trim(), who);
     this.#answers.delete(key); // to the end: the oldest goes first
     this.#answers.set(key, { at: this.now(), songs });
     if (this.#answers.size > MAX_SEARCHES) this.#answers.delete(this.#answers.keys().next().value);

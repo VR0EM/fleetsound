@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadConfig } from '../src/config.js';
-import { createApp } from '../src/app.js';
+import { createApp, VERSION } from '../src/app.js';
 
 async function start(env = {}) {
   const app = await createApp({ ...loadConfig(env), seedSamples: false });
@@ -110,6 +110,15 @@ describe('HTTP API', () => {
   it('asks for its script and styles by version, so no browser keeps old ones after an update', async () => {
     const page = await fetch(`${ctx.base}/`).then((r) => r.text());
     const { version } = await fetch(`${ctx.base}/api/health`).then((r) => r.json());
+    // Every part it loads, too: one kept from before the update would not fit the rest.
+    const parts = [...(await fetch(`${ctx.base}/app.js`).then((r) => r.text())).matchAll(/^import .* from '\.([^']+)'/gm)].map((m) => m[1]);
+    assert.ok(parts.length >= 6);
+    for (const part of parts) {
+      assert.ok(part.endsWith(`.js?v=${VERSION}`), part);
+      const res = await fetch(ctx.base + part);
+      assert.equal(res.status, 200, part);
+      for (const [, inner] of (await res.text()).matchAll(/^import .* from '\.([^']+)'/gm)) assert.ok(parts.includes(inner), `${part}: one common.js for all`);
+    }
     for (const file of ['/app.js', '/styles.css']) {
       assert.ok(page.includes(`"${file}?v=${version}"`), file);
       assert.equal((await fetch(`${ctx.base}${file}?v=${version}`)).status, 200);

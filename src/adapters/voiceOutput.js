@@ -42,8 +42,8 @@ const START_BYTES = BYTES_PER_SECOND / 2; // half a second ahead: rides out a sl
 const HEARD_AFTER_S = 0.14;
 const CLIP_TIMEOUT_MS = 20_000;
 const PRELOAD_MAX_SECONDS = 30 * 60;
-// Long enough for yt-dlp's three tries when YouTube refuses (about 3.5 s each).
-const START_TIMEOUT_MS = 30_000;
+// Long enough for yt-dlp's tries when YouTube refuses (about 3.5 s each), and then another version.
+const START_TIMEOUT_MS = 40_000;
 // A lost voice connection is asked for again this often, for this long.
 const RETRY_MS = 5000;
 const RECONNECT_MS = 10 * 60_000;

@@ -17,7 +17,7 @@ const TICK_MS = 100;
 const RESTART_MS = 1000; // a crashed encoder comes back after this, if anyone still listens
 const SILENCE = Buffer.alloc((BYTES_PER_SECOND * TICK_MS) / 1000);
 const PREROLL = Buffer.alloc(BYTES_PER_SECOND * 1.5);
-const MP3_BITRATE = 192_000;
+const MP3_BITRATE = 320_000; // the most MP3 has: what YouTube sent loses next to nothing
 const BACKLOG_BYTES = (MP3_BITRATE / 8) * 2;
 // A listener whose connection can't keep up (a sleeping phone) is dropped before its buffer grows.
 const MAX_BUFFERED_BYTES = 1024 * 1024;

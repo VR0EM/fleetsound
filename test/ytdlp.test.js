@@ -79,6 +79,20 @@ describe('the song itself, from YouTube Music', () => {
     assert.deepEqual(link.asked(), ['https://www.youtube.com/watch?v=abcdefghijk']);
   });
 
+  it('plays another upload of a song YouTube keeps refusing, but no other song', async () => {
+    const entry = (id, title, duration) => ({ id, title, duration, channel: 'Band' });
+    const listing = JSON.stringify({ entries: [entry('refusedrefu', 'Hit', 200), entry('longlonglon', 'Hit (1 hour)', 3600), entry('anotherothe', 'Other', 200), entry('lyricslyric', 'Band - Hit (Lyrics)', 203)] });
+    const refused = { id: 'x', title: 'Band - Hit (Official Video)', artist: 'Band', duration: 200, sourceUrl: 'https://www.youtube.com/watch?v=refusedrefu' };
+    const yt = fakeYtDlp(`case "$last" in ytsearch*) echo '${listing}';; *lyricslyric) printf lyrics;; *) exit 1;; esac`);
+    assert.equal(await read(yt.ytDlp.stream(refused)), 'lyrics');
+    assert.deepEqual(yt.asked().slice(-3), [refused.sourceUrl, 'ytsearch12:Band Hit', 'https://www.youtube.com/watch?v=lyricslyric']);
+    assert.equal(yt.asked().length, 5, 'three tries, a search and the other one');
+
+    const none = fakeYtDlp('exit 1');
+    assert.equal(await read(none.ytDlp.stream(refused)), '');
+    assert.equal(none.asked().length, 4);
+  });
+
   it('searches there first for /play, and only for text', async () => {
     const json = (title, id) => JSON.stringify({ title, artist: 'Band', duration: 200, webpage_url: `https://www.youtube.com/watch?v=${id}` });
     const yt = fakeYtDlp(`case "$last" in *music*) echo '${json('Hit', 'song')}'; exit 101;; *) echo '${json('Band - Hit (Video)', 'video')}';; esac`);

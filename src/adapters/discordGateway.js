@@ -1,4 +1,4 @@
-import { Client, Events, GatewayIntentBits, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { ChannelType, Client, Events, GatewayIntentBits, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 
 import { Admins, isGone } from '../admins.js';
 import { UserError } from '../core/errors.js';
@@ -196,9 +196,13 @@ export function seesChannel(channel, userId) {
 export async function startDiscordGateway({ config, engine, discord, output, eventBus, auth }) {
   const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 
+  /** For the tip in the settings. A stage has a limit of its own, so there is none for it. */
+  const noteBitrate = (channel) => engine.setBitrate(channel.bitrate, channel.type === ChannelType.GuildVoice ? channel.guild.maximumBitrate : channel.bitrate);
+
   function syncListeners() {
     const channel = output.connectedChannelId && client.channels.cache.get(output.connectedChannelId);
     if (!channel) return;
+    noteBitrate(channel);
     const people = [...channel.members.filter((m) => !m.user.bot).values()];
     engine.setVoiceListeners(people.map((m) => m.displayName), people.map((m) => m.id), people.map((m) => m.displayAvatarURL({ size: 64 })));
   }
@@ -382,7 +386,9 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
 
   // A channel's bitrate is the ceiling for our Opus stream: follow it when it changes.
   client.on(Events.ChannelUpdate, (_before, after) => {
-    if (after.id === output.connectedChannelId && after.bitrate) output.setBitrate(after.bitrate);
+    if (after.id !== output.connectedChannelId || !after.bitrate) return;
+    output.setBitrate(after.bitrate);
+    noteBitrate(after);
   });
 
   /** Voice rules shared by commands and buttons; returns a refusal, or null. */

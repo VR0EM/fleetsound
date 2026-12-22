@@ -615,9 +615,10 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     res.writeHead(200, { ...headers, 'Content-Type': MIME_TYPES[path.extname(filePath)] || 'application/octet-stream' });
     if (req.method === 'HEAD') return res.end(); // headers only
     const file = await fs.readFile(filePath);
-    // The page asks for its script and styles by version: a browser that was once told to
+    // The page asks for its scripts and styles by version: a browser that was once told to
     // keep app.js for hours (Cloudflare's default) still gets the new one after an update.
-    res.end(path.basename(filePath) === 'index.html' ? String(file).replace(/"(\/(?:app\.js|styles\.css))"/g, `"$1?v=${VERSION}"`) : file);
+    const versioned = { '.html': /"(\/(?:app\.js|styles\.css))(?=")/g, '.js': /^import .* from '(\.\/[\w-]+\.js)(?=')/gm }[path.extname(filePath)];
+    res.end(versioned ? String(file).replace(versioned, `$&?v=${VERSION}`) : file);
   }
 
   const server = http.createServer(async (req, res) => {
@@ -677,7 +678,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
         const who = personOrNobody(viewer, url.searchParams.get('user') ?? undefined);
         const known = suggestions.known(query, who, query ? 3 : 20).map(({ song, kind }) => ({ ...asRow(song), kind }));
         if (url.searchParams.get('only') === 'known' || !query) return sendJson(res, 200, { ok: true, known, found: [] });
-        return sendJson(res, 200, { ok: true, known, found: (await search.for(query)).map(asRow) });
+        return sendJson(res, 200, { ok: true, known, found: (await search.for(query, actor(viewer, url.searchParams.get('user') ?? undefined, 'Web UI'))).map((s) => ({ ...asRow(s), studio: s.studio })) });
       }
 
       // What played, newest first, a page at a time.
