@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 (2026-12-22)
+
+- **Bring FleetSound in from the web remote.** While it is in no voice channel, *Join my voice channel* brings it to the one you are in, without `/join` in Discord. It never takes FleetSound away from a channel it is already in.
+- **A new look for the player.** The whole cover, blending into its own colours, with the waveform on it as the seek bar: drag it, or use the arrow keys. Play is in the middle; Stop sits beside the music volume.
+- **Who is listening.** The Discord pictures of the people in the channel are at the top, and whoever asked for the song is under its title.
+- **Undo.** Removed a song or a favourite, or cleared the queue? *Undo* (or Ctrl Z) puts it back.
+- **On a phone** a small player stays at the bottom while you scroll through the queue, and songs show their whole title more often.
+- **One place for messages.** What was done or went wrong shows in one line at the bottom, instead of a different spot per tab. The System tab says things in plain words.
+- **A voice channel you can't see in Discord stays hidden here too:** its name and who is in it are no longer shown to you.
+- **Lighter for your computer.** The blurred background no longer moves (it did even on pause), and the bars are drawn half as often: less than half the drawing work for the page.
+- **It stays up.** A voice server that goes away no longer ends FleetSound: it comes back and the song goes on, also after a network outage of minutes. Skipping and seeking no longer leave some 4 MB in memory each time.
+- **`/join` from another channel** moves FleetSound, with the song playing on, instead of throwing it out. A channel it may not join says so at once.
+- **When YouTube refuses everything,** FleetSound stops after three songs in a row and keeps the queue, instead of running through all of it; *play* tries again.
+- **Smaller repairs:** play and skip start the waiting queue when Spotify is paused in its own app; joining from the web remote also posts the now-playing panel (in the voice channel's chat, when no command was used yet); a full disk no longer ends FleetSound; a damaged state file is set aside rather than written over, favourites and all.
+- **Fixes:** the System tab no longer sticks out of its panel in a window around 900 to 960 pixels wide; seeking just as the song changes no longer jumps in the next song; who joined the channel (name and Discord id) and the session's recap are no longer sent along to every open browser, where nothing showed them; the channel and its listeners are forgotten once FleetSound leaves.
+
 ## 1.2.0 (2026-12-22)
 
 - **Your favourites, in the web remote.** A tab with the songs you hearted, newest first: queue one, remove one, or queue them shuffled.

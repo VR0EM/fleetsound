@@ -11,6 +11,7 @@ let lastQueueKey = null;
 let dragging = null; // the queue row being dragged: the list is not rebuilt meanwhile
 let lastSpotifyKey = null;
 let lastJamKey = null;
+let lastArtistLine = null;
 let draggingVolume = false;
 
 /** localStorage that a browser blocking storage (private mode) can't turn into a dead page. */
@@ -38,13 +39,43 @@ const coverUrl = (url) => (/^(https:\/\/|\/covers\/)/.test(url ?? '') ? url : nu
 
 function formatTime(seconds = 0) {
   const s = Math.max(0, Math.floor(seconds));
+  const two = (n) => String(n).padStart(2, '0');
   const mins = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${mins}:${String(rem).padStart(2, '0')}`;
+  return mins < 60 ? `${mins}:${two(s % 60)}` : `${Math.floor(mins / 60)}:${two(mins % 60)}:${two(s % 60)}`;
 }
 
-/** POST JSON; never throws, so a dropped connection can't leave the UI stuck. */
+// --- One line for every message: what went wrong, what was done, and Undo where it can be taken back ---
+let sayTimer = null;
+let undoToken = null;
+
+function say(text = '', undo = null) {
+  el('status').textContent = text;
+  el('undoBtn').hidden = !undo;
+  undoToken = undo;
+  clearTimeout(sayTimer);
+  if (!text.endsWith('…')) hush(undo ? 10000 : 6000); // "Searching…" stays until its outcome takes its place
+}
+/** Clears the line after a while, but not under someone's pointer or focus. */
+function hush(ms) {
+  clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => (el('dockStatus').matches(':hover, :focus-within') ? hush(2000) : say()), ms);
+}
+async function undo() {
+  const token = undoToken;
+  if (!token) return;
+  say();
+  const res = await apiPost('/api/undo', { token });
+  if (res.ok) say('Put back.');
+}
+
+/** POST JSON; never throws, so a dropped connection can't leave the UI stuck. A refusal shows in the status line. */
 async function apiPost(url, body = {}) {
+  const data = await post(url, body);
+  if (data.ok === false && (data.error ?? data.reason)) say(data.error ?? data.reason);
+  return data;
+}
+
+async function post(url, body) {
   let res;
   try {
     res = await fetch(url, {
@@ -86,8 +117,7 @@ const LIVE_STALE_MS = 400;
 const liveFrames = [];
 const bars = { el: [], height: new Float32Array(BAR_COUNT), rest: new Float32Array(BAR_COUNT) };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let energy = 0;
-let bassAverage = 0;
+let drawnAt = 0;
 
 /** A calm, track-specific shape for when nothing is measured (paused, idle). */
 function buildWaveform(seedStr = 'idle') {
@@ -103,11 +133,6 @@ function buildWaveform(seedStr = 'idle') {
     const wave = 0.5 + 0.32 * Math.sin(i * 0.55 + seed * 0.13) + 0.18 * Math.cos(i * 1.25 + seed * 0.07);
     bars.rest[i] = Math.max(0.12, Math.min(0.92, ((18 + wave * 74) * (0.35 + 0.65 * envelope)) / 100));
   }
-}
-
-function updateWaveformProgress(ratio) {
-  const activeCount = Math.round(ratio * bars.el.length);
-  bars.el.forEach((bar, i) => bar.classList.toggle('played', i < activeCount));
 }
 
 function receiveLevels(levels) {
@@ -147,6 +172,11 @@ function wakeBars() {
 
 /** Draws while there is something to move; once everything rests it stops until wakeBars(). */
 function drawBars(now) {
+  if (now - drawnAt < 30) { // some 30 times a second is smooth enough, and half the work
+    requestAnimationFrame(drawBars);
+    return;
+  }
+  drawnAt = now;
   const playing = Boolean(latestState?.isPlaying && latestState.currentTrack);
   let levels = null;
   if (playing && !reducedMotion.matches) {
@@ -164,22 +194,12 @@ function drawBars(now) {
     }
     // Quick to rise, slow to fall: how a level meter reads naturally.
     const h = bars.height[i];
-    const next = h + (target - h) * (target > h ? 0.5 : 0.14);
+    const next = h + (target - h) * (target > h ? 0.75 : 0.26);
     if (Math.abs(next - h) > 0.001) {
       moving = true;
       bars.height[i] = next;
       bars.el[i].style.height = `${(next * 100).toFixed(1)}%`;
     }
-  }
-  // Beats (the bass rising above its recent average) make the ambient glow pulse.
-  const bass = levels ? (levels[0] + levels[1] + levels[2] + levels[3]) / 400 : 0;
-  bassAverage += (bass - bassAverage) * 0.03;
-  const beat = Math.max(0, Math.min(1, (bass - bassAverage) * 5));
-  const nextEnergy = energy + (beat - energy) * (beat > energy ? 0.45 : 0.07);
-  if (Math.abs(nextEnergy - energy) > 0.002) {
-    moving = true;
-    energy = nextEnergy;
-    document.documentElement.style.setProperty('--energy', energy.toFixed(3));
   }
   if (moving) requestAnimationFrame(drawBars);
   else barsAwake = false;
@@ -249,15 +269,21 @@ if ('mediaSession' in navigator) {
 
 // --- Artwork and ambient glow ---------------------------------------------------------
 let artworkUrl = null;
+let goneUrl = null; // a cover that did not load
 let ambientIndex = 0;
 
 function renderArtwork(url) {
-  url = coverUrl(url);
+  url = url === goneUrl ? null : coverUrl(url);
   if (url === artworkUrl) return;
   artworkUrl = url;
   const art = el('npArt');
   art.hidden = !url;
   if (url) art.src = url;
+  else art.removeAttribute('src');
+  el('dockArt').hidden = !url;
+  if (url) el('dockArt').src = url;
+  el('stage').classList.toggle('bare', !url); // without a cover the waveform takes the stage
+  el('stage').style.setProperty('--cover', url ? `url(${JSON.stringify(url)})` : 'none');
   // Two layers cross-fade, so a new cover blends in instead of popping.
   const layers = document.querySelectorAll('.ambient-layer');
   ambientIndex ^= 1;
@@ -267,17 +293,52 @@ function renderArtwork(url) {
   layers[ambientIndex ^ 1].classList.remove('on');
 }
 
-/** The clock: the waveform, the progress bar and the times (every tick, not only on changes). */
+el('npArt').addEventListener('error', () => { // gone from YouTube: as if there is none
+  goneUrl = artworkUrl;
+  renderArtwork(null);
+});
+// Older videos come as 4:3 with black bars above and below: shown as 16:9, without the bars.
+el('npArt').addEventListener('load', ({ target }) => target.classList.toggle('wide', target.naturalWidth > target.naturalHeight * 1.2));
+// A small picture that is gone leaves its quiet background, not a broken-image icon.
+document.addEventListener('error', ({ target }) => target.matches?.('.queue-item .queue-cover, .face') && target.replaceWith(Object.assign(document.createElement('span'), { className: target.className })), true);
+
+/** The clock: the waveform and the times (every tick, not only on changes). */
 function renderProgress(track) {
-  const ratio = track && track.duration ? Math.min(1, track.elapsed / track.duration) : 0;
-  updateWaveformProgress(ratio);
-  const pct = ratio * 100;
-  el('progressFill').style.width = `${pct}%`;
-  el('progressThumb').style.left = `${pct}%`;
-  el('scrubberTrack').setAttribute('aria-valuenow', String(Math.round(pct)));
-  el('scrubberTrack').setAttribute('aria-valuetext', track ? `${formatTime(track.elapsed)} of ${formatTime(track.duration)}` : 'Nothing playing');
-  el('elapsedTime').textContent = track ? formatTime(track.elapsed) : '0:00';
-  el('remainingTime').textContent = track ? `-${formatTime(Math.max(0, track.duration - track.elapsed))}` : '-0:00';
+  const at = seekAt ?? track?.elapsed ?? 0;
+  const ratio = track?.duration ? Math.min(1, at / track.duration) : 0;
+  document.documentElement.style.setProperty('--played', ratio);
+  bars.el.forEach((bar, i) => bar.classList.toggle('played', i < ratio * BAR_COUNT));
+  const seek = el('seek');
+  seek.hidden = !track && latestState?.voiceChannel.connected === false; // the join button takes its place
+  seek.setAttribute('aria-disabled', String(!track?.duration));
+  seek.setAttribute('aria-valuemax', track?.duration ?? 0);
+  seek.setAttribute('aria-valuenow', Math.round(at));
+  seek.setAttribute('aria-valuetext', track ? `${formatTime(at)} of ${formatTime(track.duration)}` : 'Nothing playing');
+  el('elapsedTime').textContent = track ? formatTime(at) : '';
+  el('remainingTime').textContent = track ? `-${formatTime(track.duration - at)}` : '';
+}
+
+/** A person as a small round picture: their Discord avatar, else their first letter on a colour of their own. */
+function face(name, avatar = latestState?.voiceChannel.avatars?.[latestState.voiceChannel.listeners.indexOf(name)]) {
+  const url = coverUrl(avatar);
+  if (url) return `<img class="face" src="${escapeHtml(url)}" alt="" />`;
+  const hue = [...name].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 360, 7);
+  return `<span class="face" style="--hue:${hue}" aria-hidden="true">${escapeHtml([...name.trim()][0]?.toUpperCase() ?? '?')}</span>`;
+}
+
+const MAX_FACES = 4;
+/** Who is listening, beside the channel's name; with nobody there, when FleetSound leaves. Rebuilt only when it changed. */
+function renderFaces({ connected, listeners, avatars = [] }, leaving) {
+  const key = JSON.stringify([connected, listeners, avatars, leaving]);
+  if (key === renderFaces.key) return;
+  renderFaces.key = key;
+  if (leaving !== null) {
+    el('faces').innerHTML = `<span class="leaving">empty, leaves in ${formatTime(leaving)}</span>`;
+    return;
+  }
+  const shown = connected ? listeners.slice(0, listeners.length > MAX_FACES ? MAX_FACES - 1 : MAX_FACES) : [];
+  const more = connected ? listeners.length - shown.length : 0;
+  el('faces').innerHTML = shown.map((name, i) => face(name, avatars[i])).join('') + (more ? `<span class="face more">+${more}</span>` : '');
 }
 
 function renderEngine(engine) {
@@ -288,21 +349,15 @@ function renderEngine(engine) {
   const vc = engine.voiceChannel;
   el('voiceIndicator').classList.toggle('offline', !vc.connected);
   el('voiceStatusText').textContent = vc.connected ? vc.name : 'Not in voice';
-  el('voiceStatusCount').textContent = vc.connected ? vc.listeners.length : '';
-  el('voiceIndicator').title = vc.connected ? `In ${vc.name} with ${vc.listeners.length} listening` : 'Not in a voice channel';
-
-  const sourceNames = {
-    IDLE: 'Standby',
-    QUEUE: 'Queue',
-    SPOTIFY_CONNECT: 'Spotify Connect',
-  };
-  el('activeSourceLabel').textContent = sourceNames[engine.activeSource] || engine.activeSource;
+  renderFaces(vc, engine.autoDisconnectCountdown);
+  el('voiceIndicator').title = !vc.connected ? 'Not in a voice channel' : vc.listeners.length ? `Listening: ${vc.listeners.join(', ')}` : vc.name;
 
   // Stage & Now Playing
   const track = engine.currentTrack;
   const trackKey = track ? track.id : 'idle';
   if (trackKey !== lastTrackId) {
     lastTrackId = trackKey;
+    stopSeeking(); // that was for the song before
     buildWaveform(trackKey);
   }
 
@@ -311,13 +366,24 @@ function renderEngine(engine) {
 
   renderProgress(track);
 
-  el('npTitle').textContent = track ? track.title : 'Nothing playing';
-  el('npArtist').textContent = track
-    ? `${track.artist} · by ${track.requestedBy}`
-    : 'Add a track to get started';
+  const title = track ? track.title : 'Nothing playing';
+  el('npTitle').textContent = title;
+  el('npTitle').title = title;
+  el('dockTitle').textContent = title;
+  el('dockArtist').textContent = track?.artist ?? '';
+  const by = track?.origin === 'spotify_connect' ? '<span class="by">via Spotify Connect</span>' : track && `<span class="by">${face(track.requestedBy)}<span>${escapeHtml(track.requestedBy)}</span></span>`;
+  const line = track
+    ? `<span class="artist">${escapeHtml(track.artist)}</span>${by}`
+    : !vc.connected && engine.queue.length ? `${plural(engine.queue.length, 'song')} waiting` : 'Add a track to get started';
+  if (line !== lastArtistLine) el('npArtist').innerHTML = lastArtistLine = line;
+  // Out of voice: whoever is signed in can bring FleetSound to their own channel.
+  el('joinBtn').hidden = vc.connected || !(viewer?.id || engine.mode === 'simulation');
+  showDock();
 
-  el('playPauseBtn').classList.toggle('is-playing', Boolean(engine.isPlaying && track));
-  el('playPauseBtn').setAttribute('aria-label', engine.isPlaying && track ? 'Pause' : 'Play');
+  for (const btn of document.querySelectorAll('[data-player-action="toggle"]')) {
+    btn.classList.toggle('is-playing', Boolean(engine.isPlaying && track));
+    btn.setAttribute('aria-label', engine.isPlaying && track ? 'Pause' : 'Play');
+  }
   const loop = el('loopBtn');
   loop.classList.toggle('active', engine.loopMode !== 'off');
   loop.dataset.loop = engine.loopMode;
@@ -332,21 +398,13 @@ function renderEngine(engine) {
     el('volumeValue').textContent = `${engine.volume}%`;
   }
 
-  const notice = el('disconnectNotice');
-  if (engine.autoDisconnectCountdown !== null) {
-    notice.classList.remove('hidden');
-    notice.textContent = `Voice channel is empty — auto-disconnecting in ${engine.autoDisconnectCountdown}s`;
-  } else {
-    notice.classList.add('hidden');
-  }
-
   // Queue: state arrives every second, so only rebuild the list when it actually changed
   // (rebuilding drops hover and focus, and can swallow clicks).
   const row = (t) => t && [t.id, t.title, t.artist, t.requestedBy, t.duration, t.thumbnail];
-  const queueKey = JSON.stringify([viewer?.admin, row(engine.currentTrack), engine.isPlaying, engine.queue.map(row), (engine.recent ?? []).map(row)]);
+  const queueKey = JSON.stringify([viewer?.admin, Boolean(track), engine.queue.map(row), (engine.recent ?? []).map(row)]);
   if (queueKey !== lastQueueKey && !dragging) {
     lastQueueKey = queueKey;
-    renderQueue(engine.queue, engine.currentTrack, engine.isPlaying, engine.recent ?? []);
+    renderQueue(engine.queue, track, engine.recent ?? []);
   }
 
   renderMine(); // the heart follows the song
@@ -365,7 +423,6 @@ function renderEngine(engine) {
 const ICON = {
   grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
   remove: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-  done: '<polyline points="5 13 10 18 19 7"/>',
   again: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
 };
 const icon = (name) =>
@@ -399,22 +456,12 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const mayRemove = (item) =>
   viewer?.admin || (item.requesterId ? item.requesterId === viewer?.id : item.requestedBy === viewer?.name);
 
-function renderQueue(queue, current, playing, recent) {
+function renderQueue(queue, current, recent) {
+  // Keep the keyboard where it was: on the same button of the same song, or of the one now in its place.
+  const focused = el('queueList').contains(document.activeElement) && document.activeElement.closest('.queue-item[data-id]');
+  const focus = focused && { id: focused.dataset.id, index: upcoming().indexOf(focused), grip: document.activeElement.matches('[data-q-grip]') };
   el('queueCount').textContent = queue.length;
   const parts = [];
-
-  if (current) {
-    parts.push(`
-      <li class="queue-heading">Now playing</li>
-      <li class="queue-item now${playing ? ' playing' : ''}">
-        ${cover(current)}
-        <div class="queue-main">
-          <div class="queue-title">${escapeHtml(current.title)}</div>
-          <div class="queue-meta">${escapeHtml(current.artist)} · ${escapeHtml(current.requestedBy)}</div>
-        </div>
-        <span class="queue-eq" aria-label="${playing ? 'Playing' : 'Paused'}"><i></i><i></i><i></i></span>
-      </li>`);
-  }
 
   if (queue.length) {
     const total = queue.reduce((sum, t) => sum + (t.duration || 0), 0);
@@ -437,7 +484,7 @@ function renderQueue(queue, current, playing, recent) {
   } else {
     parts.push(`
       <li class="queue-empty">
-        <div class="queue-empty-title">${current ? 'Nothing up next.' : 'Nothing playing.'}</div>
+        <div class="queue-empty-title">Nothing up next.</div>
         <div class="queue-empty-hint">Search above, or <code>/play</code> in Discord.</div>
         <button class="btn-outline" id="favoritesBtn" data-q-favorites type="button" hidden>Play your favourites</button>
         <div class="queue-empty-actions" data-sim-only>
@@ -460,6 +507,11 @@ function renderQueue(queue, current, playing, recent) {
     }
   }
   el('queueList').innerHTML = parts.join('');
+  if (focus) {
+    const rows = upcoming();
+    const row = rows.find((r) => r.dataset.id === focus.id) ?? rows[Math.min(focus.index, rows.length - 1)];
+    (row?.querySelector(focus.grip ? '[data-q-grip]' : '[data-q-remove]') ?? el('webQueueInput')).focus({ preventScroll: true });
+  }
   renderMine();
 }
 
@@ -472,7 +524,7 @@ function renderSystem(engine) {
   el('quickSpotifyBtn').hidden = !sp.available;
   // Rebuilt only on change: state arrives every second, and a rebuilt link loses clicks.
   const spotifyKey = JSON.stringify([sp.pairing, sp.playing, sp.connected, sp.deviceName, engine.mode]);
-  if (!spotifyNotice && spotifyKey !== lastSpotifyKey) {
+  if (spotifyKey !== lastSpotifyKey) {
     lastSpotifyKey = spotifyKey;
     renderSpotifyDesc(sp, engine.mode);
   }
@@ -489,9 +541,9 @@ function renderSystem(engine) {
   }
 
   const policyDescriptions = {
-    queue_priority: 'Queue pauses Spotify Connect whenever someone runs /play.',
-    spotify_priority: 'Spotify keeps playing; /play queues tracks without interrupting.',
-    strict_lock: 'No automatic preemption; stop the active source first.',
+    queue_priority: '/play pauses Spotify and takes over.',
+    spotify_priority: 'Spotify keeps playing; songs wait in the queue.',
+    strict_lock: 'Whoever plays first goes on until it is stopped.',
   };
   el('policyDesc').textContent = policyDescriptions[engine.handoverPolicy] || '';
   document.querySelectorAll('#policySegmented .seg-btn').forEach((btn) => {
@@ -499,9 +551,9 @@ function renderSystem(engine) {
   });
 
   const cookieDescriptions = {
-    valid_premium: 'YT Premium active · 256kbps Opus (hot-reloaded without restart)',
-    none: 'No cookies · public ad-free stream (128kbps Opus)',
-    expired: 'Cookies expired · falling back to public stream',
+    valid_premium: 'Signed in with your Premium cookies: the best sound quality.',
+    none: 'No cookies: standard sound quality.',
+    expired: 'Your cookies expired: standard sound quality until you replace them.',
   };
   el('cookieDesc').textContent = cookieDescriptions[engine.ytDlp.cookieStatus] || '';
   document.querySelectorAll('#cookieSegmented .seg-btn').forEach((btn) => {
@@ -514,8 +566,6 @@ function renderSystem(engine) {
   el('toggleVoiceBtn').textContent = vc.connected ? 'Leave' : 'Join';
   el('toggleEmptyBtn').textContent = vc.listeners.length === 0 ? 'Add listeners' : 'Empty channel';
 }
-
-let spotifyNotice = null; // a refusal from the device, shown for a few seconds
 
 function renderSpotifyDesc(sp, mode) {
   const desc = el('spotifyDesc');
@@ -532,17 +582,7 @@ function renderSpotifyDesc(sp, mode) {
         : `Standby as "${sp.deviceName}"`;
 }
 
-async function spotifyAction(action) {
-  const res = await apiPost('/api/spotify/connect', { action });
-  if (res.ok !== false || !res.reason) return;
-  clearTimeout(spotifyNotice);
-  el('spotifyDesc').textContent = res.reason;
-  spotifyNotice = setTimeout(() => {
-    spotifyNotice = null;
-    lastSpotifyKey = null; // redraw on the next state
-    if (latestState) renderSpotifyDesc(latestState.spotify, latestState.mode);
-  }, 6000);
-}
+const spotifyAction = (action) => apiPost('/api/spotify/connect', { action });
 
 /** What every slash command does, behind the ? (the same list /help shows). */
 function renderCommands(commands) {
@@ -641,11 +681,30 @@ document.querySelectorAll('.tab').forEach((tab) => {
   });
 });
 
+// The arrow keys move between the tabs.
+document.querySelector('.tabs').addEventListener('keydown', (e) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const tabs = [...document.querySelectorAll('.tab')].filter((t) => t.offsetParent);
+  const next = tabs[(tabs.indexOf(document.activeElement) + step + tabs.length) % tabs.length];
+  next.focus();
+  next.click();
+});
+
 // Transport & Volume
 document.querySelectorAll('[data-player-action]').forEach((btn) => {
   btn.addEventListener('click', () => {
     apiPost('/api/player/control', { action: btn.dataset.playerAction, actor: 'Web UI' });
   });
+});
+
+el('joinBtn').addEventListener('click', async () => {
+  el('joinBtn').disabled = true;
+  say('Joining…');
+  const res = await apiPost('/api/voice/join');
+  el('joinBtn').disabled = false;
+  if (res.ok) say();
 });
 
 el('quickSpotifyBtn').addEventListener('click', () => {
@@ -665,33 +724,76 @@ el('volumeSlider').addEventListener('change', (e) => {
   apiPost('/api/player/control', { action: 'volume', value: Number(e.target.value), actor: 'Web UI' });
 });
 
-// Interactive seeking on both scrubber track and acoustic waveform
-function seekFromPointer(event, container) {
-  if (!latestState?.currentTrack?.duration) return;
-  const rect = container.getBoundingClientRect();
-  if (!rect.width) return;
-  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-  const seconds = Math.floor(ratio * latestState.currentTrack.duration);
-  apiPost('/api/player/control', { action: 'seek', value: seconds, actor: 'Web UI' });
-}
+// --- Seeking: the waveform is the slider. Drag it, or use the arrow keys; it is sent once, at the end ---
+let seekAt = null; // where someone is seeking to, in seconds; shown until it is sent
+let seekTimer = null;
+let seekPointer = null; // the finger or mouse that drags
 
-el('scrubberTrack').addEventListener('click', (e) => seekFromPointer(e, el('scrubberTrack')));
-el('waveform').addEventListener('click', (e) => seekFromPointer(e, el('waveform')));
-
-/** Ten seconds back or ahead. */
-function seekBy(seconds) {
+function seekTo(seconds, { wait = 0, hold = false } = {}) {
   const track = latestState?.currentTrack;
   if (!track?.duration) return;
-  const value = Math.max(0, Math.min(track.duration - 1, Math.floor(track.elapsed + seconds)));
-  apiPost('/api/player/control', { action: 'seek', value, actor: 'Keyboard' });
+  seekAt = Math.max(0, Math.min(track.duration - 1, Math.floor(seconds)));
+  renderProgress(track);
+  clearTimeout(seekTimer);
+  if (hold) return;
+  seekTimer = setTimeout(() => {
+    track.elapsed = seekAt;
+    stateAt = performance.now();
+    seekAt = null;
+    apiPost('/api/player/control', { action: 'seek', value: track.elapsed, actor: 'Web UI' });
+  }, wait);
+}
+/** Ten seconds back or ahead; quick presses add up to one jump. */
+const seekBy = (seconds) => seekTo((seekAt ?? latestState?.currentTrack?.elapsed ?? 0) + seconds, { wait: 300 });
+
+function stopSeeking() {
+  clearTimeout(seekTimer);
+  seekAt = null;
+  seekPointer = null;
 }
 
-el('scrubberTrack').addEventListener('keydown', (e) => {
-  const step = { ArrowRight: 10, ArrowUp: 10, ArrowLeft: -10, ArrowDown: -10 }[e.key];
-  if (!step || e.ctrlKey || e.metaKey || e.altKey) return;
+function seekToPointer(e, hold) {
+  if (e.pointerId !== seekPointer) return;
+  const { left, width } = el('waveform').getBoundingClientRect();
+  seekTo(((e.clientX - left) / width) * (latestState?.currentTrack?.duration ?? 0), { hold });
+}
+el('seek').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  el('seek').setPointerCapture(e.pointerId);
+  seekPointer = e.pointerId;
+  seekToPointer(e, true);
+});
+el('seek').addEventListener('pointermove', (e) => seekToPointer(e, true));
+el('seek').addEventListener('pointerup', (e) => {
+  seekToPointer(e, false);
+  seekPointer = null;
+});
+el('seek').addEventListener('pointercancel', () => { // the finger was scrolling the page
+  stopSeeking();
+  renderProgress(latestState?.currentTrack);
+});
+el('seek').addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = { ArrowRight: 10, ArrowUp: 10, ArrowLeft: -10, ArrowDown: -10, PageUp: 30, PageDown: -30, Home: -Infinity, End: Infinity }[e.key];
+  if (!step) return;
   e.preventDefault();
   seekBy(step);
 });
+
+// --- The dock: only while a song plays and the player's own buttons are out of view ---
+let playerInView = true;
+function showDock() {
+  el('dockSong').hidden = playerInView || !latestState?.currentTrack;
+}
+new IntersectionObserver(([entry]) => {
+  playerInView = entry.isIntersecting;
+  showDock();
+}, { rootMargin: '-60px 0px 0px' }).observe(document.querySelector('.transport'));
+el('dockBack').addEventListener('click', () => {
+  scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  el('playPauseBtn').focus({ preventScroll: true });
+});
+el('undoBtn').addEventListener('click', undo);
 
 // Keyboard shortcuts (Space = play/pause, / = focus add input, ArrowLeft/Right = seek ±10s)
 document.addEventListener('keydown', (e) => {
@@ -701,6 +803,11 @@ document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Escape' && isTyping) {
     active.blur();
+    return;
+  }
+  if (undoToken && e.key === 'z' && (e.ctrlKey || e.metaKey) && !isTyping) {
+    e.preventDefault();
+    undo();
     return;
   }
   // Leave typing, browser shortcuts (Alt+← is Back) and focused controls alone.
@@ -721,8 +828,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Queue form & list actions
-const QUEUE_PLACEHOLDER = el('webQueueInput').placeholder;
-let queueNoticeTimer = null;
 el('webQueueForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const chosen = suggestions[suggestAt];
@@ -733,23 +838,20 @@ async function addToQueue(query) {
   const input = el('webQueueInput');
   closeSuggestions();
   if (!query) return;
-  // Resolving a real track takes a few seconds, and can fail: say both in the field itself.
-  clearTimeout(queueNoticeTimer);
-  input.value = '';
-  input.disabled = true;
-  input.placeholder = 'Searching…';
-  const res = await apiPost('/api/queue/add', { query, user: currentUser });
-  input.disabled = false;
-  input.placeholder = res.ok ? QUEUE_PLACEHOLDER : res.error;
-  el('queueStatus').textContent = res.ok ? '' : res.error;
-  if (!res.ok) {
-    queueNoticeTimer = setTimeout(() => {
-      input.placeholder = QUEUE_PLACEHOLDER;
-      el('queueStatus').textContent = '';
-    }, 5000);
-  }
-  input.focus();
+  input.value = query;
+  input.readOnly = true;
+  if (await add(query)) input.value = ''; // what was typed stays when it failed
+  input.readOnly = false;
 }
+
+/** Resolving a real track takes a few seconds, and can fail. */
+async function add(query) {
+  say('Searching…');
+  const res = await apiPost('/api/queue/add', { query, user: currentUser });
+  if (res.ok) say(added(res.added));
+  return res.ok;
+}
+const added = (tracks = []) => (tracks.length === 1 ? `Added ${tracks[0].title}.` : `Added ${tracks.length} songs.`);
 
 // --- Suggestions while typing: your favourites and recent songs first, then YouTube's ---
 let suggestions = [];
@@ -828,7 +930,7 @@ el('suggestList').addEventListener('mousedown', (e) => {
 el('queueList').addEventListener('click', (e) => {
   const quickBtn = e.target.closest('[data-quick-add]');
   if (quickBtn) {
-    apiPost('/api/queue/add', { query: quickBtn.dataset.quickAdd, user: currentUser });
+    add(quickBtn.dataset.quickAdd);
     return;
   }
   if (e.target.closest('[data-q-favorites]')) {
@@ -836,12 +938,13 @@ el('queueList').addEventListener('click', (e) => {
     return;
   }
   if (e.target.closest('[data-q-clear]')) {
-    apiPost('/api/queue/clear', {});
+    apiPost('/api/queue/clear').then((res) => res.ok && say(`Cleared ${plural(res.removed, 'song')}.`, res.undo));
     return;
   }
   const removeBtn = e.target.closest('[data-q-remove]');
   if (removeBtn) {
-    apiPost('/api/queue/remove', { id: removeBtn.dataset.qRemove });
+    const { title } = latestState.queue.find((t) => t.id === removeBtn.dataset.qRemove) ?? {};
+    apiPost('/api/queue/remove', { id: removeBtn.dataset.qRemove }).then((res) => res.ok && say(`Removed ${title}.`, res.undo));
     return;
   }
 });
@@ -868,6 +971,8 @@ el('queueList').addEventListener('pointermove', (e) => {
   });
   if (before) before.before(dragging);
   else others.at(-1)?.after(dragging);
+  // A long list moves along: its neighbours stay in view.
+  for (const near of [dragging.previousElementSibling, dragging.nextElementSibling]) near?.scrollIntoView({ block: 'nearest' });
 });
 
 function endDrag() {
@@ -954,11 +1059,6 @@ el('toggleEmptyBtn').addEventListener('click', () => {
   apiPost('/api/voice/listeners', { listeners: next });
 });
 
-// --- Soundboard -------------------------------------------------------------------------
-function soundStatus(text) {
-  el('soundStatus').textContent = text;
-}
-
 // --- Lyrics: the song's lines in the stage, the current one lit, as the song plays ---------
 let lyricsOn = stored.get('fleetsound-lyrics') === 'on';
 let lyricsFor; // the track id the shown lines belong to
@@ -994,7 +1094,7 @@ function showLyrics(on) {
   lyricsOn = on;
   stored.set('fleetsound-lyrics', on ? 'on' : 'off');
   el('lyricsBtn').setAttribute('aria-pressed', String(on));
-  el('waveformStage').classList.toggle('show-lyrics', on);
+  el('stage').classList.toggle('show-lyrics', on);
   el('lyrics').hidden = !on;
   lyricsFor = undefined;
   loadLyrics();
@@ -1014,13 +1114,13 @@ setInterval(() => {
   if (!row) return;
   row.classList.add('lit');
   const box = el('lyrics');
-  box.scrollTo({ top: row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2, behavior: 'smooth' });
+  box.scrollTo({ top: row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 }, 200);
 
 el('lyricsBtn').addEventListener('click', () => showLyrics(!lyricsOn));
 el('lyrics').addEventListener('click', (e) => {
   const row = e.target.closest('[data-at]');
-  if (row) apiPost('/api/player/control', { action: 'seek', value: Math.floor(Number(row.dataset.at)) });
+  if (row) seekTo(Number(row.dataset.at));
 });
 
 // --- Intros and favourites: yours, as a signed-in member (or who you send as, in the simulation) ---
@@ -1094,28 +1194,13 @@ el('favouritesList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
   const { favAdd, favRemove, title } = btn.dataset;
-  if (favRemove && !confirm(`Remove "${title}" from your favourites?`)) return;
   btn.disabled = true; // one song per click, however long it takes
   const res = favRemove
     ? await apiPost('/api/profile/unlike', { key: favRemove, user: currentUser })
     : await apiPost('/api/profile/favorites', { key: favAdd, user: currentUser });
   btn.disabled = false;
-  el('favouritesStatus').textContent = res.ok ? (favRemove ? 'Removed.' : 'Added to the queue.') : res.error || res.reason;
-  if (res.ok && !favRemove) flashAdded(btn);
+  if (res.ok) say(favRemove ? `Removed ${title} from your favourites.` : added(res.added), res.undo);
 });
-
-/** A tick in place of the button's icon for a moment: the queue itself is on another tab. */
-function flashAdded(btn) {
-  const before = btn.innerHTML;
-  btn.innerHTML = btn.dataset.favAdd ? icon('done') : 'Added';
-  btn.disabled = true;
-  btn.classList.add('done');
-  setTimeout(() => {
-    btn.classList.remove('done');
-    btn.innerHTML = before;
-    btn.disabled = false;
-  }, 1200);
-}
 
 el('likeBtn').addEventListener('click', () => apiPost('/api/profile/like', { user: currentUser }));
 el('introSelect').addEventListener('change', (e) =>
@@ -1140,7 +1225,7 @@ function renderSounds(names = []) {
 }
 
 function flashSound({ name, by }) {
-  soundStatus(`${by} played ${name}`);
+  if (el('view-sounds').classList.contains('active') && !undoToken) say(`${by} played ${name}.`);
   const btn = [...document.querySelectorAll('.sound-btn')].find((b) => b.dataset.sound === name);
   if (!btn) return;
   btn.classList.add('playing');
@@ -1151,7 +1236,7 @@ async function uploadSound(file) {
   if (!file) return;
   const typed = el('soundName').value.trim();
   const name = (typed || file.name.replace(/\.[^.]+$/, '')).replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 32);
-  soundStatus(`Adding ${name}…`);
+  say(`Adding ${name}…`);
   let data = {};
   try {
     const res = await fetch(`/api/sounds/upload?name=${encodeURIComponent(name)}`, {
@@ -1165,7 +1250,7 @@ async function uploadSound(file) {
   } catch {
     data = { ok: false, error: 'Connection lost. Try again in a moment.' };
   }
-  soundStatus(data.ok ? `Added ${data.name}.` : data.error || 'That did not work.');
+  say(data.ok ? `Added ${data.name}.` : data.error || 'That did not work.');
   if (!data.ok) return;
   el('soundName').value = '';
   renderSounds(soundNames);
@@ -1203,7 +1288,6 @@ async function saveSoundVolume() {
   const res = await apiPost('/api/sounds/volume', { value });
   soundVolumeBusy = false;
   soundVolumeSent = null;
-  if (!res.ok) soundStatus(res.error || res.reason || 'Could not change the soundboard volume.');
   showSoundVolume(res.ok ? res.soundVolume : latestState?.soundVolume ?? 100);
 }
 el('soundVolume').addEventListener('pointerdown', () => (soundVolumeBusy = true));
@@ -1220,15 +1304,13 @@ window.addEventListener('pointerup', () => {
     else if (soundVolumeSent === null) soundVolumeBusy = false;
   }, 50); // after the browser's own "change", if it sends one
 });
-el('soundGrid').addEventListener('click', async (e) => {
+el('soundGrid').addEventListener('click', (e) => {
   const play = e.target.closest('[data-sound]');
   const remove = e.target.closest('[data-remove]');
   if (play) {
-    const res = await apiPost('/api/sounds/play', { name: play.dataset.sound });
-    if (!res.ok) soundStatus(res.error);
+    apiPost('/api/sounds/play', { name: play.dataset.sound });
   } else if (remove && confirm(`Remove the sound "${remove.dataset.remove}"?`)) {
-    const res = await apiPost('/api/sounds/remove', { name: remove.dataset.remove });
-    if (!res.ok) soundStatus(res.error || res.reason);
+    apiPost('/api/sounds/remove', { name: remove.dataset.remove });
   }
 });
 const soundView = el('view-sounds');
@@ -1256,7 +1338,7 @@ function renderViewer() {
   el('viewer').hidden = !viewer?.name;
   if (!viewer?.name) return;
   el('viewerName').textContent = viewer.name;
-  el('viewerAvatar').src = /^https:\/\//.test(viewer.avatar ?? '') ? viewer.avatar : '';
+  el('viewerFace').innerHTML = face(viewer.name, viewer.avatar ?? null);
 }
 
 // The account menu closes on a click elsewhere or Escape.
@@ -1318,7 +1400,6 @@ function connectEvents() {
   events.addEventListener('error', () => {
     el('voiceIndicator').classList.add('offline');
     el('voiceStatusText').textContent = 'Reconnecting…';
-    el('voiceStatusCount').textContent = '';
     if (events.readyState === EventSource.CLOSED) {
       events.close();
       // Refused rather than dropped? Then the session ran out: sign in again.

@@ -131,6 +131,17 @@ describe('Admins (ADMIN_ROLE)', () => {
     assert.equal(await strict.isAdmin(null), false);
   });
 
+  it('asks Discord who may see the voice channel; the owner\'s token always may', async () => {
+    const auth = createAuth(discordConfig());
+    await auth.meet({ id: '1', name: 'Maya' }); // before the bot is ready: nothing to ask
+    assert.equal(auth.seesVoice({ id: '1', name: 'Maya' }), true, 'in no channel yet');
+    auth.useDiscord({ clientId: '42', member: async () => null, meet: async () => { throw new Error('Unknown member'); }, sees: (id) => id === '1' });
+    await auth.meet({ id: '2', name: 'Sam' });
+    assert.equal(auth.seesVoice({ id: '1', name: 'Maya' }), true);
+    assert.equal(auth.seesVoice({ id: '2', name: 'Sam' }), false);
+    assert.equal(auth.seesVoice({ name: null }), true);
+  });
+
   it('asks Discord about the role, and refuses what it can\'t check', async () => {
     const auth = createAuth(discordConfig('DJ'));
     assert.equal(await auth.isAdmin({ id: '1', name: 'Maya' }), false, 'before the bot is ready');

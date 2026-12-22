@@ -157,7 +157,7 @@ FleetSound encodes at exactly the voice channel's bitrate. Raise it under *Edit 
 | `/remove <number>` · `/clear` | Remove one song, or all |
 | `/volume [0–100]` | Show or set the volume |
 | `/stop` | Stop playback; the queue stays |
-| `/join` · `/leave` | Bring FleetSound to your channel, or send it away |
+| `/join` · `/leave` | Bring FleetSound to your channel (the web remote has a button for it too), or send it away |
 | `/sound <name>` · `/soundboard` | Play a sound over the music, or post a grid of sound buttons |
 | `/intro [sound · off]` | The sound that plays when you join voice |
 | `/like` · `/favorites` | Save the song that plays, or queue your favourites, shuffled |

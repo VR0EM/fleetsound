@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -193,21 +194,34 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   const broadcast = output?.broadcast ?? null;
   const startedAt = Date.now();
   const sseClients = new Set();
-  // Every event goes to every open Web UI, turned into text once for all of them. A Spotify
-  // pairing link is for admins only: whoever opens it logs their own account in.
-  const forEveryone = (state) => (state.spotify?.pairing ? { ...state, spotify: { ...state.spotify, pairing: null } } : state);
+  /**
+   * The engine's state as `viewer` may see it. A Spotify pairing link is for admins only:
+   * whoever opens it logs their own account in. A voice channel that Discord hides from
+   * someone stays hidden here too, with who is in it.
+   */
+  const stateFor = (viewer, state, sees = auth.seesVoice(viewer)) => ({
+    ...state,
+    spotify: viewer.admin || !state.spotify?.pairing ? state.spotify : { ...state.spotify, pairing: null },
+    voiceChannel: sees || !state.voiceChannel.connected ? state.voiceChannel : { connected: true, name: 'Private channel', listeners: [], avatars: [] },
+  });
+  // These go to every open Web UI, turned into text once for all who see the same. The other
+  // events (who arrived, a session's recap) stay inside FleetSound.
+  const SHARED_EVENTS = new Set(['tick', 'levels', 'sounds', 'sound', 'listeners', ...(config.mode === 'simulation' ? ['discord'] : [])]);
   eventBus.subscribe((event, payload) => {
-    if (!sseClients.size || (event === 'discord' && config.mode !== 'simulation')) return;
-    if (event === 'profiles') {
-      for (const client of sseClients) client.send('profiles', ownProfiles(client.viewer)); // each their own
-      return;
-    }
-    const message = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
-    const shared = event === 'state' && payload.spotify?.pairing ? `event: ${event}\ndata: ${JSON.stringify(forEveryone(payload))}\n\n` : message;
-    for (const { res, viewer: { admin } } of sseClients) {
-      if (event === 'log' && !admin) continue; // the engine log is for admins
+    if (!sseClients.size) return;
+    const line = (data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    const same = new Map();
+    const once = (key, data) => same.get(key) ?? same.set(key, line(data())).get(key);
+    for (const { res, viewer } of sseClients) {
+      let message;
+      if (event === 'state') {
+        const sees = auth.seesVoice(viewer);
+        message = once(`${viewer.admin} ${sees}`, () => stateFor(viewer, payload, sees));
+      } else if (event === 'profiles') message = line(ownProfiles(viewer)); // each their own
+      else if (SHARED_EVENTS.has(event) || (event === 'log' && viewer.admin)) message = once('', () => payload);
+      else continue;
       if (res.writableLength > SSE_MAX_BUFFERED_BYTES) res.destroy();
-      else res.write(admin ? message : shared);
+      else res.write(message);
     }
   });
   // The spectrum is only measured while someone looks at it.
@@ -251,13 +265,23 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     return handler(body, viewer);
   };
 
+  // Removing songs can be taken back for a minute, with the token only the remover gets.
+  const undos = new Map();
+  const undoable = ({ cleared, ...res }, undo) => {
+    if (!cleared?.length) return res;
+    const token = crypto.randomUUID();
+    undos.set(token, () => undo(cleared));
+    setTimeout(() => undos.delete(token), 60_000).unref();
+    return { ...res, undo: token };
+  };
+
   const snapshot = (viewer) => ({
     version: VERSION,
     viewer,
     listen: { available: Boolean(broadcast), listeners: broadcast?.listeners ?? 0 },
     sounds: soundboard.list(),
     profiles: ownProfiles(viewer),
-    engine: viewer.admin ? engine.getState() : forEveryone(engine.getState()),
+    engine: stateFor(viewer, engine.getState()),
     discordMessages: config.mode === 'simulation' ? discord.getMessages() : [], // only the simulation shows them
     commands: COMMAND_HELP,
     logs: viewer.admin ? eventBus.logs : [],
@@ -270,9 +294,22 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     'POST /api/queue/add': ({ query, user }, viewer) =>
       engine.enqueue(text(query, 'query', { max: 500 }), actor(viewer, user, 'You (Web UI)'), 'web_ui', viewer.id),
 
-    'POST /api/queue/remove': ({ id }, viewer) => engine.removeFromQueue(text(id, 'id'), actor(viewer, undefined, 'Web UI'), viewer),
+    'POST /api/queue/remove': ({ id }, viewer) => {
+      const who = actor(viewer, undefined, 'Web UI');
+      return undoable(engine.removeFromQueue(text(id, 'id'), who, viewer), (items) => engine.putBack(items, who));
+    },
 
-    'POST /api/queue/clear': adminOnly((_body, viewer) => engine.clearQueue(actor(viewer, undefined, 'Web UI'))),
+    'POST /api/queue/clear': adminOnly((_body, viewer) => {
+      const who = actor(viewer, undefined, 'Web UI');
+      return undoable(engine.clearQueue(who), (items) => engine.putBack(items, who));
+    }),
+
+    'POST /api/undo': ({ token }) => {
+      const undo = undos.get(text(token, 'token'));
+      if (!undo) throw new UserError('Too late to undo that.');
+      undos.delete(token);
+      return undo();
+    },
 
     'POST /api/queue/move': ({ id, to }) => engine.moveInQueue(text(id, 'id'), number(to, 'to')),
 
@@ -316,7 +353,11 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
 
     'POST /api/profile/unlike': ({ key, user }, viewer) => {
       const who = person(viewer, user);
-      return profiles.toggleFavorite(who, profiles.favorite(who, text(key, 'key', { max: 1000 })));
+      const song = profiles.favorite(who, text(key, 'key', { max: 1000 }));
+      return undoable({ ...profiles.toggleFavorite(who, song), cleared: [song] }, () => {
+        const again = profiles.favorites(who).some((f) => songKey(f) === songKey(song)); // liked again meanwhile
+        return again ? { ok: true } : profiles.toggleFavorite(who, song);
+      });
     },
 
     // One of your favourites, or without a key a shuffled lot of them.
@@ -347,13 +388,23 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       return { ok: true };
     }),
 
+    // To the voice channel of whoever asks: only possible for a signed-in Discord member.
+    'POST /api/voice/join': async (_body, viewer) => {
+      if (config.mode !== 'production') return engine.joinVoice();
+      if (!viewer.id) throw new UserError('Sign in with Discord first: FleetSound comes to the voice channel you are in.');
+      if (!discord.joinMember) throw new UserError('FleetSound is still connecting to Discord. Try again in a moment.');
+      return discord.joinMember(viewer.id);
+    },
+
     'POST /api/voice/connection': simOnly(({ connected }) => {
       if (typeof connected !== 'boolean') throw new UserError('"connected" must be a boolean.');
       return connected ? engine.joinVoice() : engine.leaveVoice();
     }),
   };
 
-  function openEventStream(req, res, viewer) {
+  async function openEventStream(req, res, viewer) {
+    await auth.meet(viewer);
+    if (res.destroyed) return; // gone while Discord was asked: its "close" is already past
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -366,6 +417,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     // became an admin, or no longer is one, gets the page that goes with it.
     const heartbeat = setInterval(async () => {
       res.write(': ping\n\n');
+      await auth.meet(viewer);
       const admin = await auth.isAdmin(viewer);
       if (admin === viewer.admin || !sseClients.has(client)) return;
       viewer.admin = admin;
@@ -436,8 +488,11 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       if (!viewer) return auth.refuse(res, pathname);
       viewer.admin = await auth.isAdmin(viewer);
 
-      if (req.method === 'GET' && pathname === '/api/events') return openEventStream(req, res, viewer);
-      if (req.method === 'GET' && pathname === '/api/state') return sendJson(res, 200, snapshot(viewer));
+      if (req.method === 'GET' && pathname === '/api/events') return await openEventStream(req, res, viewer);
+      if (req.method === 'GET' && pathname === '/api/state') {
+        await auth.meet(viewer);
+        return sendJson(res, 200, snapshot(viewer));
+      }
       if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/listen') {
         if (!broadcast) return sendJson(res, 404, { ok: false, error: 'Listening along needs the live bot.' });
         return broadcast.attach(req, res);

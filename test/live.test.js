@@ -10,7 +10,7 @@ import { SpotifyLive, parseEmbed, spotifyRef } from '../src/adapters/spotifyLive
 import { isYouTubeUrl, targetFor } from '../src/adapters/ytDlpLive.js';
 import { PassThrough } from 'node:stream';
 import { bufferReady, ffmpegArgs } from '../src/adapters/voiceOutput.js';
-import { COMMANDS } from '../src/adapters/discordGateway.js';
+import { COMMANDS, bringTo, seesChannel } from '../src/adapters/discordGateway.js';
 
 /** Records what the engine asks of a real voice output. */
 function fakeOutput() {
@@ -53,6 +53,14 @@ describe('AudioEngine with a live output', () => {
     });
     return { output, eventBus };
   }
+
+  it('forgets the channel and who was there after leaving', () => {
+    setup();
+    engine.joinVoice('lounge');
+    engine.setVoiceListeners(['Sam'], ['2'], ['https://cdn.example/s.webp']);
+    engine.leaveVoice();
+    assert.deepEqual(engine.getState().voiceChannel, { connected: false, name: null, listeners: [], avatars: [] });
+  });
 
   it('starts outside voice and refuses to queue until the gateway joins a channel', async () => {
     setup();
@@ -201,6 +209,32 @@ describe('Live adapter helpers', () => {
     const t = Date.now();
     await bufferReady(new PassThrough(), 1000, 200);
     assert.ok(Date.now() - t < 500);
+  });
+
+  it('comes to whoever asks in the Web UI, but not away from another channel', async () => {
+    const joined = [];
+    const join = async (channel) => { joined.push(channel.name); };
+    const lounge = { id: '1', name: 'lounge' };
+    await assert.rejects(bringTo(undefined, { current: null, join }), { name: 'UserError', message: /Join a voice channel in Discord first/ });
+    await assert.rejects(bringTo(lounge, { current: { id: '2', name: 'gaming' }, join }), { name: 'UserError', message: /already in gaming/ });
+    assert.deepEqual(joined, []);
+    assert.deepEqual(await bringTo(lounge, { current: null, join }), { ok: true, channel: 'lounge' });
+    assert.deepEqual(await bringTo(lounge, { current: lounge, join }), { ok: true, channel: 'lounge' });
+    assert.deepEqual(joined, ['lounge'], 'already there: nothing to do');
+    await assert.rejects(bringTo(lounge, { current: null, join: async () => { throw new Error('Could not connect to voice channel lounge.'); } }), { name: 'UserError', message: /Could not connect to voice channel lounge. Is FleetSound allowed/ });
+  });
+
+  it('shows a voice channel to who is in it and who Discord shows it to', () => {
+    const may = { friend: true, stranger: false, everyone: false };
+    const channel = {
+      members: new Map([['inside', {}]]),
+      guild: { members: { cache: new Map([['friend', 'friend'], ['stranger', 'stranger']]) }, roles: { everyone: 'everyone' } },
+      permissionsFor: (who) => ({ has: () => may[who] }),
+    };
+    const sees = (id) => seesChannel(channel, id);
+    assert.deepEqual(['inside', 'friend', 'stranger', 'unknown', undefined].map(sees), [true, true, false, false, false]);
+    may.everyone = true;
+    assert.equal(sees('unknown'), true, 'an open channel');
   });
 
   it('registers the documented slash commands', () => {

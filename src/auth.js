@@ -153,6 +153,16 @@ export function createAuth(config) {
       return bot.isAdmin(viewer.id).catch(() => false);
     },
 
+    /** Before the first seesVoice() of someone who just opened the Web UI. */
+    async meet(viewer) {
+      if (viewer.id) await bot?.meet?.(viewer.id).catch(() => {}); // unknown: they see what everyone does
+    },
+
+    /** Whether `viewer` may know which voice channel FleetSound is in and who is there, as in Discord itself. */
+    seesVoice(viewer) {
+      return viewer.name === null || !bot?.sees || bot.sees(viewer.id);
+    },
+
     /** Who is asking: { name, avatar } for a Discord member, { name: null } for a token or open access, else null. */
     viewer(req, url) {
       if (discord) {

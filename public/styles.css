@@ -20,55 +20,45 @@
   --bg: #14171c;
   --surface: #1b1f26;
   --surface-hover: #232830;
-  --stage-ink: #1a1f26;
-  --stage-muted: rgba(26, 31, 38, 0.58);
-  --stage-wave-idle: rgba(26, 31, 38, 0.28);
   --ink: #f0f2f5;
-  --ink-secondary: #8c95a3;
-  --ink-tertiary: #5d6673;
+  --ink-secondary: #bdc4ce;
+  --ink-tertiary: #abb3be;
   --hairline: rgba(255, 255, 255, 0.08);
   --hairline-strong: rgba(255, 255, 255, 0.14);
   --btn-solid-bg: #f0f2f5;
   --btn-solid-ink: #14171c;
   --status-ok: #3fb979;
   --status-warn: #d99b38;
-  --focus-ring: rgba(240, 242, 245, 0.35);
+  --focus-ring: rgba(240, 242, 245, 0.8);
   --selection-bg: rgba(240, 242, 245, 0.16);
   /* Glass: translucent surfaces over the ambient glow, lit along their top edge */
   --glass-bg: rgba(24, 28, 34, 0.7);
   --glass-edge: rgba(255, 255, 255, 0.08);
   --glass-light: rgba(255, 255, 255, 0.07);
-  --stage-glass: rgba(243, 245, 247, 0.86);
-  --stage-edge: rgba(255, 255, 255, 0.7);
-  --stage-sheen: rgba(255, 255, 255, 0.75);
-  --ambient-opacity: 0.42;
+  --ambient: 0.3;
+  --ambient-tone: brightness(0.6);
 }
 
 [data-theme="light"] {
   --bg: #f6f7f9;
   --surface: #ffffff;
   --surface-hover: #eef0f3;
-  --stage-ink: #f3f5f7;
-  --stage-muted: rgba(243, 245, 247, 0.58);
-  --stage-wave-idle: rgba(243, 245, 247, 0.28);
   --ink: #16191e;
-  --ink-secondary: #5f6874;
-  --ink-tertiary: #949da8;
+  --ink-secondary: #434b55;
+  --ink-tertiary: #4a525c;
   --hairline: rgba(22, 25, 30, 0.08);
   --hairline-strong: rgba(22, 25, 30, 0.15);
   --btn-solid-bg: #16191e;
   --btn-solid-ink: #ffffff;
-  --status-ok: #1f8a52;
-  --status-warn: #b67a16;
-  --focus-ring: rgba(22, 25, 30, 0.25);
+  --status-ok: #17723f;
+  --status-warn: #8a5a0a;
+  --focus-ring: rgba(22, 25, 30, 0.75);
   --selection-bg: rgba(22, 25, 30, 0.12);
   --glass-bg: rgba(255, 255, 255, 0.74);
   --glass-edge: rgba(255, 255, 255, 0.75);
   --glass-light: rgba(255, 255, 255, 0.9);
-  --stage-glass: rgba(29, 34, 41, 0.84);
-  --stage-edge: rgba(255, 255, 255, 0.14);
-  --stage-sheen: rgba(255, 255, 255, 0.12);
-  --ambient-opacity: 0.3;
+  --ambient: 0.14;
+  --ambient-tone: brightness(1.1);
 }
 
 * {
@@ -81,15 +71,11 @@
   background: var(--selection-bg);
 }
 
-html,
-body {
-  height: 100%;
-}
-
 body {
   font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   background: var(--bg);
   color: var(--ink);
+  min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -112,7 +98,6 @@ button:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
-  border-radius: 6px;
 }
 
 /* Scrollbars */
@@ -142,33 +127,13 @@ input:focus-visible {
   inset: -20%;
   background-size: cover;
   background-position: center;
-  filter: blur(100px) saturate(0.9);
+  filter: blur(100px) saturate(0.9) var(--ambient-tone);
   opacity: 0;
-  transform: scale(calc(1 + var(--energy, 0) * 0.12));
-  transition: opacity 1.4s ease, transform 0.25s ease-out;
-  animation: ambient-drift 48s ease-in-out infinite alternate;
+  transition: opacity 1.4s ease; /* it stands still: moving a blur this large keeps a laptop warm */
 }
 
 .ambient-layer.on {
-  opacity: calc(var(--ambient-opacity) + var(--energy, 0) * 0.15);
-}
-
-@keyframes ambient-drift {
-  from {
-    translate: -3% -2%;
-    rotate: 0deg;
-  }
-  to {
-    translate: 3% 2%;
-    rotate: 8deg;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ambient-layer {
-    animation: none;
-    transform: none;
-  }
+  opacity: var(--ambient);
 }
 
 /* Topbar */
@@ -250,18 +215,40 @@ input:focus-visible {
   color: var(--ink-tertiary);
 }
 
-.status-count {
-  color: var(--ink-tertiary);
+/* Who is listening: overlapping round pictures */
+.faces {
+  display: flex;
 }
 
-.topbar-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--hairline-strong);
+.face {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  object-fit: cover;
+  background: hsl(var(--hue, 0) 42% 74%);
+  color: #14171c;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
-.source-label {
-  font-weight: 500;
+.leaving {
+  color: var(--status-warn);
+}
+
+.faces .face {
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.faces .face + .face {
+  margin-left: -5px;
+}
+
+.face.more {
+  background: var(--surface-hover);
   color: var(--ink);
 }
 
@@ -302,8 +289,8 @@ input:focus-visible {
   margin: 0 auto;
   padding: 44px 32px 64px;
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
-  gap: 48px;
+  grid-template-columns: clamp(310px, 36vw, 380px) minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 48px);
   align-items: start;
 }
 
@@ -325,7 +312,7 @@ input:focus-visible {
 .player-column {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   min-width: 0;
 }
 
@@ -334,8 +321,7 @@ input:focus-visible {
     padding: 0 12px 0 16px;
     gap: 12px;
   }
-  .topbar-divider,
-  .source-label {
+  .brand-name {
     display: none;
   }
   .topbar-right {
@@ -353,73 +339,189 @@ input:focus-visible {
   }
 }
 
+/* The stage: the whole cover, melting into its own blurred colours, where the waveform
+   is the seek bar. Always dark, so what lies on it is white in both themes. */
 .stage {
-  aspect-ratio: 1 / 1;
-  width: 100%;
-  border-radius: 26px;
-  background: var(--stage-glass);
-  color: var(--stage-ink);
-  padding: 22px 24px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border: 1px solid var(--stage-edge);
-  -webkit-backdrop-filter: blur(30px) saturate(1.2);
-  backdrop-filter: blur(30px) saturate(1.2);
-  box-shadow:
-    inset 0 1px 0 var(--stage-sheen),
-    0 30px 60px -32px rgba(0, 0, 0, 0.55);
-  transition: background-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  --h: 380px;
+  --from: 170px;
+  --to: 100px;
+  height: var(--h);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 26px;
+  background: #1b1f26;
+  color: #fff;
+  outline: 1px solid var(--hairline-strong);
+  outline-offset: -1px;
+  box-shadow: 0 30px 60px -32px rgba(0, 0, 0, 0.55);
 }
 
-/* One column: the stage is low, so the tabs show without scrolling. Lyrics get more room. */
-@media (max-width: 900px) {
-  .stage {
-    aspect-ratio: auto;
-    height: 104px;
-    padding: 0 24px;
-    border-radius: 20px;
-  }
-  .stage.show-lyrics {
-    height: 260px;
-  }
-}
-
-/* Liquid glass: a soft sheen across the top that swells a little with the bass */
 .stage::before {
   content: "";
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(120% 55% at 18% -8%, var(--stage-sheen), transparent 62%),
-    radial-gradient(90% 40% at 100% 110%, var(--stage-sheen), transparent 70%);
-  opacity: calc(0.55 + var(--energy, 0) * 0.45);
-  transition: opacity 0.25s ease-out;
+  inset: -40px;
+  z-index: -2;
+  background: var(--cover, none) center / cover;
+  filter: blur(32px) saturate(1.4) brightness(0.32);
 }
 
-/* Lyrics take the waveform's place: the lit line in full ink, the rest faded. */
-.stage.show-lyrics .waveform {
-  display: none;
+.cover {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  /* A wide cover fades out along its own lower edge, a square one just above the waveform. */
+  --melt: linear-gradient(#000 min(100% - 56px, var(--h) - var(--from)), transparent min(100%, var(--h) - var(--to)));
+  -webkit-mask-image: var(--melt);
+  mask-image: var(--melt);
+}
+
+.cover.wide {
+  aspect-ratio: 16 / 9;
+}
+
+/* One column: a lower stage, so the queue shows without scrolling. Lyrics get more room. */
+@media (max-width: 900px) {
+  .stage {
+    --h: 256px;
+    --from: 140px;
+    --to: 80px;
+    border-radius: 20px;
+  }
+  .stage.show-lyrics {
+    --h: 340px;
+  }
+}
+
+.seek {
+  padding: 12px 24px 16px;
+  cursor: pointer;
+  touch-action: pan-y; /* sideways seeks, up and down still scrolls the page */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.seek[aria-disabled="true"] {
+  pointer-events: none;
+}
+
+.waveform {
+  position: relative;
+  height: 76px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.wave-bar {
+  width: 3px;
+  height: 24%;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.5;
+}
+
+.wave-bar.played {
+  opacity: 1;
+}
+
+/* The exact position, while someone aims */
+.waveform::after {
+  content: "";
+  position: absolute;
+  inset: -6px auto -6px calc(var(--played, 0) * 100%);
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.seek:active .waveform::after,
+.seek:focus-visible .waveform::after {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .seek:hover .waveform::after {
+    opacity: 1;
+  }
+}
+
+.times {
+  display: flex;
+  justify-content: space-between;
+  min-height: 1.5em;
+  margin-top: 8px;
+  font-size: 0.74rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* No cover: the waveform is the picture, in the page's own colours. */
+.stage.bare {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.stage.bare .waveform {
+  height: 168px;
+  align-items: center;
+}
+
+.stage.bare .seek {
+  margin-block: auto;
+}
+
+@media (max-width: 900px) {
+  .waveform {
+    height: 56px;
+  }
+  .stage.bare .waveform {
+    height: 120px;
+  }
+}
+
+.join-btn {
+  margin: auto;
+  height: 44px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background: var(--btn-solid-bg);
+  color: var(--btn-solid-ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.join-btn:disabled {
+  opacity: 0.6;
+}
+
+/* Lyrics: the cover dissolves into its own colours; the waveform stays below. */
+.cover {
+  transition: opacity 0.4s ease;
+}
+
+.stage.show-lyrics .cover {
+  opacity: 0;
 }
 
 .lyrics {
   flex: 1;
   min-height: 0;
-  margin: 14px -24px;
-  padding: 30% 24px;
+  padding: 25% 24px;
   overflow-y: auto;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
-  mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
-}
-
-.lyrics::-webkit-scrollbar {
-  display: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent);
 }
 
 .lyrics p {
@@ -428,84 +530,45 @@ input:focus-visible {
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
-  color: var(--stage-wave-idle);
+  opacity: 0.74;
   cursor: pointer;
-  transition: color 0.3s ease;
+  transition: opacity 0.3s ease;
 }
 
 .lyrics p:empty {
   height: 6px;
 }
 
-.lyrics p:hover {
-  color: var(--stage-muted);
-}
-
+.lyrics p:hover,
 .lyrics p.lit {
-  color: var(--stage-ink);
+  opacity: 1;
 }
 
 .lyrics .lyrics-note {
-  color: var(--stage-muted);
-  font-weight: 500;
   cursor: default;
 }
 
+.stage.show-lyrics .waveform {
+  height: 44px;
+}
+
 #lyricsBtn[aria-pressed="true"] {
+  background: var(--surface-hover);
   color: var(--ink);
 }
 
-.waveform {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px;
-  padding: 24px 6px;
-  cursor: pointer;
-}
-
-.wave-bar {
-  flex: 1;
-  max-width: 2.5px;
-  border-radius: 999px;
-  background: var(--stage-wave-idle);
-  height: 24%;
-  transition: background-color 0.2s ease;
-}
-
-.waveform:hover .wave-bar {
-  opacity: 0.92;
-}
-
-.wave-bar.played {
-  background: var(--stage-ink);
-}
-
-/* Track header */
+/* Track header: always room for two lines of title, so the buttons below never move */
 .track-header {
   display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.track-art {
-  flex: none;
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
-  object-fit: cover;
-  border: 1px solid var(--glass-edge);
-  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.5);
-}
-
-.track-art[hidden] {
-  display: none;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 78px;
 }
 
 .track-titles {
   flex: 1;
   min-width: 0;
+  margin-right: 10px;
 }
 
 .track-title {
@@ -513,75 +576,41 @@ input:focus-visible {
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.3;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .track-artist {
   font-size: 0.88rem;
   color: var(--ink-secondary);
   margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   white-space: nowrap;
+}
+
+.artist,
+.by > span:last-child {
+  min-width: 3em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Scrubber */
-.scrubber {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.by {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.scrubber-hit {
-  padding: 8px 0;
-  cursor: pointer;
-}
-
-.scrubber-track {
-  position: relative;
-  height: 2px;
-  background: var(--hairline-strong);
-  border-radius: 999px;
-  transition: height 0.15s ease;
-}
-
-.scrubber-hit:hover .scrubber-track {
-  height: 3px;
-}
-
-.scrubber-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--ink);
-  border-radius: 999px;
-  transition: width 0.3s linear;
-}
-
-.scrubber-thumb {
-  position: absolute;
-  top: 50%;
-  left: 0%;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--ink);
-  transform: translate(-50%, -50%) scale(0.9);
-  transition: left 0.3s linear, transform 0.15s ease;
-}
-
-.scrubber-hit:hover .scrubber-thumb,
-.scrubber-hit:focus-visible .scrubber-thumb {
-  transform: translate(-50%, -50%) scale(1.15);
-}
-
-.scrubber-times {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.74rem;
-  color: var(--ink-tertiary);
-  font-variant-numeric: tabular-nums;
+.by .face {
+  width: 20px;
+  height: 20px;
+  font-size: 0.62rem;
 }
 
 /* Transport Controls */
@@ -652,16 +681,18 @@ input:focus-visible {
   transform: scale(0.95);
 }
 
-.transport-play .icon-pause { display: none; }
-.transport-play.is-playing .icon-play { display: none; }
-.transport-play.is-playing .icon-pause { display: block; }
-
 /* Volume */
 .volume-row {
   display: flex;
   align-items: center;
   gap: 12px;
   padding-top: 4px;
+}
+
+/* Stop sits here, with the other admin control, so Play keeps the middle of its row. */
+.volume-row .transport-btn {
+  flex: none;
+  margin: -6px 0 -6px -4px;
 }
 
 .volume-icon {
@@ -673,15 +704,14 @@ input:focus-visible {
   flex: 1;
   -webkit-appearance: none;
   appearance: none;
-  height: 2px;
+  height: 28px; /* easy to hit; the line itself is thin */
   background: linear-gradient(
     to right,
     var(--ink) 0%,
     var(--ink) var(--vol, 75%),
     var(--hairline-strong) var(--vol, 75%),
     var(--hairline-strong) 100%
-  );
-  border-radius: 999px;
+  ) center / 100% 3px no-repeat;
   outline: none;
   cursor: pointer;
 }
@@ -704,13 +734,6 @@ input:focus-visible {
   text-align: right;
 }
 
-.disconnect-notice {
-  font-size: 0.78rem;
-  color: var(--status-warn);
-  padding-top: 2px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* Right Column: Tabs & Workspace */
 .panel-column {
   display: flex;
@@ -727,33 +750,30 @@ input:focus-visible {
     0 30px 60px -40px rgba(0, 0, 0, 0.45);
 }
 
+/* The tabs never leave the panel: closer together when it is narrow, and past that they scroll.
+   The 6px around them (outside the line) keeps the focus ring from being cut off. */
 .tabs {
   display: flex;
-  gap: 28px;
-  border-bottom: 1px solid var(--hairline);
-  margin-bottom: 24px;
+  gap: clamp(4px, calc(2vw - 12px), 16px);
+  border-bottom: 1px solid;
+  border-image: linear-gradient(90deg, transparent 6px, var(--hairline) 6px calc(100% - 6px), transparent 0) 1;
+  margin: -6px -6px 24px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-/* Four tabs fit a phone closer together and without their counts; more of them scroll. */
 @media (max-width: 480px) {
-  .tabs {
-    gap: 16px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .tab {
-    flex: none;
-  }
   .tab .tab-count {
     display: none;
   }
 }
 
 .tab {
+  flex: none;
   position: relative;
   background: transparent;
   border: none;
-  padding: 0 0 14px;
+  padding: 6px 6px 14px;
   font-size: 0.88rem;
   font-weight: 500;
   color: var(--ink-secondary);
@@ -776,8 +796,8 @@ input:focus-visible {
 .tab.active::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 6px;
+  right: 6px;
   bottom: 0;
   height: 1.5px;
   background: var(--ink);
@@ -885,11 +905,16 @@ input:focus-visible {
 
 .inline-form input {
   flex: 1;
+  align-self: stretch;
   background: transparent;
   border: none;
   font-size: 0.86rem;
   outline: none;
   min-width: 0;
+}
+
+.inline-form input:read-only {
+  opacity: 0.7;
 }
 
 .inline-form input::placeholder {
@@ -949,7 +974,8 @@ input:focus-visible {
   font: inherit;
   letter-spacing: inherit;
   cursor: pointer;
-  padding: 4px 6px;
+  padding: 8px 6px;
+  margin-block: -4px;
   border-radius: 6px;
 }
 
@@ -972,13 +998,12 @@ input:focus-visible {
   background: var(--surface-hover);
 }
 
-.queue-item.past .queue-cover,
-.queue-item.past .queue-main {
-  opacity: 0.5;
+.queue-item.past .queue-cover {
+  opacity: 0.55;
 }
 
-.queue-item.now {
-  grid-template-columns: 40px minmax(0, 1fr) auto;
+.queue-item.past .queue-title {
+  color: var(--ink-secondary);
 }
 
 .queue-cover {
@@ -988,46 +1013,6 @@ input:focus-visible {
   object-fit: cover;
   background: var(--surface-hover);
   box-shadow: inset 0 0 0 1px var(--hairline);
-}
-
-/* Three bars that move while the song plays, and rest when it is paused. */
-.queue-eq {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 14px;
-  margin-right: 8px;
-}
-
-.queue-eq i {
-  width: 3px;
-  height: 4px;
-  border-radius: 1px;
-  background: var(--ink-secondary);
-}
-
-.queue-item.playing .queue-eq i {
-  animation: queue-eq 0.9s ease-in-out infinite alternate;
-}
-
-.queue-item.playing .queue-eq i:nth-child(2) {
-  animation-delay: -0.3s;
-}
-
-.queue-item.playing .queue-eq i:nth-child(3) {
-  animation-delay: -0.6s;
-}
-
-@keyframes queue-eq {
-  from { height: 3px; }
-  to { height: 14px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .queue-item.playing .queue-eq i {
-    animation: none;
-    height: 10px;
-  }
 }
 
 .queue-main {
@@ -1060,14 +1045,9 @@ input:focus-visible {
 .queue-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  min-width: 58px; /* the lengths line up, whether or not you may remove the song */
   gap: 2px;
-  opacity: 0.45;
-  transition: opacity 0.15s ease;
-}
-
-.queue-item:hover .queue-actions,
-.queue-item:focus-within .queue-actions {
-  opacity: 1;
 }
 
 .row-icon-btn {
@@ -1433,8 +1413,7 @@ input:focus-visible {
 
 /* Engine Log */
 .log-section {
-  flex: 1;
-  min-height: 160px;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1519,17 +1498,18 @@ input:focus-visible {
   display: none !important;
 }
 
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.seek:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -8px;
+  border-radius: 26px;
+}
+
+.tab:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
 }
 
 a:focus-visible,
-[role="slider"]:focus-visible,
 .volume-row input[type="range"]:focus-visible {
   outline: 2px solid var(--focus-ring, currentColor);
   outline-offset: 2px;
@@ -1560,20 +1540,6 @@ a:focus-visible,
 
 .viewer summary::-webkit-details-marker {
   display: none;
-}
-
-.viewer img {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--surface-hover);
-  opacity: 0.85;
-  transition: opacity 0.15s ease;
-}
-
-.viewer summary:hover img,
-.viewer[open] img {
-  opacity: 1;
 }
 
 .viewer-menu {
@@ -1629,16 +1595,9 @@ a:focus-visible,
 }
 
 /* Soundboard */
-.sound-status {
-  min-height: 1.2em;
-  margin-top: -8px;
-  font-size: 0.8rem;
-  color: var(--ink-tertiary);
-}
-
 .sound-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46%), 1fr));
   align-content: start;
   gap: 8px;
 }
@@ -1690,13 +1649,6 @@ a:focus-visible,
   background: transparent;
   color: var(--ink-tertiary);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-
-.sound:hover .sound-remove,
-.sound-remove:focus-visible {
-  opacity: 1;
 }
 
 .sound-remove:hover {
@@ -1726,11 +1678,6 @@ a:focus-visible,
 
 .queue-item.dragging .queue-grip {
   cursor: grabbing;
-}
-
-.queue-item.dragging .queue-actions,
-.queue-item.dragging .queue-grip {
-  opacity: 1;
 }
 
 .queue-modes {
@@ -1805,9 +1752,9 @@ a:focus-visible,
 }
 
 .sound-volume {
-  flex: 1 1 140px;
+  order: 1; /* last, so on a narrow panel it gets the second line to itself */
+  flex: 1 1 200px;
   min-width: 0; /* a range input claims more width than it needs */
-  max-width: 240px;
   padding-top: 0;
   gap: 8px;
 }
@@ -1830,6 +1777,185 @@ a:focus-visible,
   border-radius: 12px;
 }
 
+/* The dock: a small player while the big one is out of view, and the one status line.
+   On its own the line is a small pill at the bottom. */
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 20;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 20px));
+  translate: -50% 0;
+  border-radius: 18px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  transition: translate 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+}
+
+.dock:has(.dock-song:not([hidden])) {
+  width: min(440px, calc(100vw - 20px));
+}
+
+.dock:has(.dock-song[hidden]):has(#status:empty) {
+  translate: -50% 24px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dock-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px 4px 18px;
+  font-size: 0.86rem;
+}
+
+.dock-status:has(#status:empty) {
+  min-height: 0;
+  padding-block: 0;
+}
+
+#status {
+  padding: 6px 10px 6px 0;
+  overflow-wrap: anywhere;
+}
+
+#status:empty {
+  padding: 0;
+}
+
+#undoBtn {
+  height: 36px;
+  padding: 0 14px;
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+.dock-song {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+}
+
+/* How far the song is, along the top edge */
+.dock-song::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: calc(var(--played, 0) * 100%);
+  height: 2px;
+  background: var(--ink);
+}
+
+.dock-back {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dock-back .queue-cover {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.dock-back span {
+  display: block;
+}
+
+.dock .transport-btn {
+  width: 44px;
+  height: 44px;
+  color: var(--ink);
+}
+
+.icon-pause,
+.is-playing .icon-play {
+  display: none;
+}
+
+.is-playing .icon-pause {
+  display: block;
+}
+
+/* Room for the dock below the page; while typing on a phone it makes room for the keyboard. */
+@media (max-width: 900px) {
+  .workspace {
+    padding-bottom: 110px;
+  }
+  .queue-item {
+    scroll-margin: 70px 0 90px; /* clear of the top bar and the dock */
+  }
+  body:has(.inline-form input:focus) .dock-song {
+    display: none;
+  }
+  body:has(.inline-form input:focus) .dock:has(#status:empty) {
+    opacity: 0;
+  }
+}
+
+/* A phone: the title gets the width, and the length moves down beside the artist. */
+@media (max-width: 480px) {
+  .panel-column {
+    padding: 18px 14px 20px;
+  }
+  .queue-item {
+    grid-template-columns: 44px minmax(0, 1fr) auto auto;
+    gap: 0 12px;
+  }
+  .queue-item .queue-cover {
+    grid-row: 1 / 3;
+    width: 44px;
+    height: 44px;
+  }
+  .queue-item .queue-main {
+    display: contents;
+  }
+  .queue-item .queue-title {
+    grid-column: 2 / 4;
+    align-self: end;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .queue-item .queue-meta {
+    grid-area: 2 / 2;
+  }
+  .queue-item .queue-duration {
+    grid-area: 2 / 3;
+  }
+  .queue-item .queue-actions {
+    grid-area: 1 / 4 / 3;
+    min-width: 0;
+  }
+  .row-icon-btn {
+    width: 36px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
 /* Wide screens: the panel is exactly as tall as the player beside it, whichever tab
    is open (contain: size keeps its own content from setting the height); long lists
    scroll inside it. */
@@ -1848,8 +1974,14 @@ a:focus-visible,
     min-height: 0;
     overflow-y: auto;
   }
-  .chat-feed,
-  .log-section {
+  .sound-grid {
+    padding-right: 10px; /* room for the scrollbar */
+  }
+  .chat-feed {
     min-height: 0;
+  }
+  #view-system {
+    overflow-y: auto;
+    padding-right: 8px;
   }
 }

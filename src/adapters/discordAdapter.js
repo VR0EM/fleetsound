@@ -93,6 +93,9 @@ export class DiscordAdapter {
     ];
   }
 
+  /** (userId) → brings FleetSound to the voice channel that member is in; set by the Discord gateway. */
+  joinMember = null;
+
   getMessages() {
     return this.messages;
   }

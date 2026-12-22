@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Admins } from '../src/admins.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
+import { songKey } from '../src/profiles.js';
 import { SoundLibrary } from '../src/sounds.js';
 
 const people = {
@@ -155,6 +156,83 @@ describe('rights in the Web UI', () => {
     await sam.until(() => sam.all('snapshot').at(-1).viewer.admin === false);
     sam.close();
     maya.close();
+  });
+
+  it('brings FleetSound to the channel of who is signed in, whatever the request says', async () => {
+    const { discord } = ctx.app;
+    assert.equal((await ctx.post('sam', '/api/voice/join')).status, 400, 'before Discord is ready');
+    const asked = [];
+    discord.joinMember = async (id) => { asked.push(id); return { ok: true, channel: 'lounge' }; };
+    const res = await ctx.post('sam', '/api/voice/join', { id: '1', user: 'Maya' });
+    assert.deepEqual(await res.json(), { ok: true, channel: 'lounge' });
+    assert.deepEqual(asked, ['2']);
+    people.token = { id: undefined, name: null, admin: true };
+    assert.equal((await ctx.post('token', '/api/voice/join')).status, 400, 'the access token is in no channel');
+    discord.joinMember = null;
+  });
+
+  it('puts removed songs and favourites back, once, for whoever removed them', async () => {
+    const { engine } = ctx.app;
+    const did = (as, url, body) => ctx.post(as, url, body).then((r) => r.json());
+    const ids = () => engine.queue.map((t) => t.id);
+    await ctx.post('maya', '/api/queue/clear');
+    for (const query of ['now', 'one', 'two', 'three']) await ctx.post('sam', '/api/queue/add', { query });
+    const before = ids();
+    assert.ok(before.length >= 3);
+
+    const removed = await did('sam', '/api/queue/remove', { id: before[1] });
+    assert.deepEqual(Object.keys(removed).sort(), ['ok', 'undo'], 'only the token, not the songs');
+    assert.equal((await ctx.post('alex', '/api/undo', { token: 'guess' })).status, 400);
+    assert.equal(ids().length, before.length - 1);
+    assert.equal((await ctx.post('sam', '/api/undo', { token: removed.undo })).status, 200);
+    assert.deepEqual(ids(), before, 'in its old place');
+    assert.equal((await ctx.post('sam', '/api/undo', { token: removed.undo })).status, 400, 'only once');
+
+    const cleared = await did('maya', '/api/queue/clear');
+    assert.equal(cleared.removed, before.length);
+    await ctx.post('alex', '/api/queue/add', { query: 'meanwhile' });
+    await ctx.post('maya', '/api/undo', { token: cleared.undo });
+    assert.deepEqual(ids().slice(0, before.length), before, 'and a song added meanwhile stays');
+    assert.equal(ids().length, before.length + 1);
+    await ctx.post('maya', '/api/queue/clear');
+    assert.equal((await did('maya', '/api/queue/clear')).undo, undefined, 'nothing to put back');
+
+    const song = engine.currentTrack;
+    const liked = async () => (await fetch(`${ctx.base}/api/favorites`, { headers: { 'x-as': 'sam' } }).then((r) => r.json())).items.some((f) => f.title === song.title);
+    const unlike = () => did('sam', '/api/profile/unlike', { key: songKey(song) });
+    if (!(await liked())) await ctx.post('sam', '/api/profile/like');
+    const first = await unlike();
+    assert.equal(await liked(), false);
+    await ctx.post('sam', '/api/undo', { token: first.undo });
+    assert.equal(await liked(), true);
+    const second = await unlike();
+    await ctx.post('sam', '/api/profile/like'); // liked again by hand
+    assert.equal((await ctx.post('sam', '/api/undo', { token: second.undo })).status, 200);
+    assert.equal(await liked(), true, 'undo never takes a favourite away');
+  });
+
+  it('keeps a voice channel hidden from who may not see it in Discord', async () => {
+    const { engine, auth, eventBus } = ctx.app;
+    const seesVoice = auth.seesVoice;
+    auth.seesVoice = (viewer) => viewer.id !== '2';
+    const sam = await ctx.open('sam');
+    const alex = await ctx.open('alex');
+    engine.setVoiceListeners(['Maya', 'Alex', 'New'], ['1', '3', '9'], ['https://cdn.example/m.webp', 'https://cdn.example/a.webp', 'https://cdn.example/n.webp']);
+    await alex.until(() => alex.all('state').at(-1)?.voiceChannel.listeners.length === 3);
+    await sam.until(() => sam.all('state').length);
+    assert.equal(alex.all('state').at(-1).voiceChannel.avatars.length, 3);
+    const hidden = { connected: true, name: 'Private channel', listeners: [], avatars: [] };
+    assert.deepEqual(sam.all('snapshot')[0].engine.voiceChannel, hidden);
+    for (const state of sam.all('state')) assert.deepEqual(state.voiceChannel, hidden);
+
+    // What FleetSound only tells itself reaches no browser.
+    eventBus.emit('recap', { channel: '#secret' });
+    eventBus.emit('tick', { id: 'last' });
+    await alex.until(() => alex.all('tick').some((t) => t.id === 'last'));
+    assert.deepEqual([...alex.all('arrived'), ...alex.all('recap')], []);
+    auth.seesVoice = seesVoice;
+    sam.close();
+    alex.close();
   });
 
   it('applies the same rules to Discord commands', async () => {

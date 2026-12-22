@@ -46,6 +46,9 @@ const HEARD_AFTER_S = 0.14;
 const PRELOAD_MAX_SECONDS = 30 * 60;
 // Long enough for yt-dlp's three tries when YouTube refuses (about 3.5 s each).
 const START_TIMEOUT_MS = 30_000;
+// A lost voice connection is asked for again this often, for this long.
+const RETRY_MS = 5000;
+const RECONNECT_MS = 10 * 60_000;
 
 /** Resolves once `stream` holds `bytes`, has ended, the timeout passes, or `signal` aborts. */
 export function bufferReady(stream, bytes = START_BYTES, timeoutMs = START_TIMEOUT_MS, signal = null) {
@@ -128,8 +131,9 @@ export class VoiceOutput {
 
   levelsWanted = () => true; // the app says whether any Web UI is open to show them
 
-  constructor({ ytDlp, eventBus, ffmpegPath = 'ffmpeg' }) {
+  constructor({ ytDlp, eventBus, ffmpegPath = 'ffmpeg', retryMs = RETRY_MS }) {
     this.ytDlp = ytDlp;
+    this.retryMs = retryMs;
     this.eventBus = eventBus;
     this.ffmpegPath = ffmpegPath;
     this.broadcast = new Broadcast({ eventBus, ffmpegPath });
@@ -177,13 +181,23 @@ export class VoiceOutput {
     return this.#connection?.joinConfig.channelId ?? null;
   }
 
+  /**
+   * Whether FleetSound is still on its way into its channel. "You left" from Discord is then
+   * about the old channel; a connection Discord closed itself (4014) was kicked, or moved.
+   */
+  get connecting() {
+    const { status, closeCode } = this.#connection?.state ?? {};
+    const closedByDiscord = status === VoiceConnectionStatus.Disconnected && closeCode === 4014;
+    return Boolean(status) && status !== VoiceConnectionStatus.Ready && !closedByDiscord;
+  }
+
   async connect(channel) {
     if (this.connectedChannelId === channel.id) return;
     this.#connection?.destroy();
     const connection = joinVoiceChannel({
       channelId: channel.id,
       guildId: channel.guild.id,
-      adapterCreator: channel.guild.voiceAdapterCreator,
+      adapterCreator: (methods) => this.#unhurried(channel.guild.voiceAdapterCreator(methods)),
       selfDeaf: true,
     });
     this.#connection = connection;
@@ -191,30 +205,70 @@ export class VoiceOutput {
     // song can be fetched while FleetSound is still joining.
     connection.subscribe(this.player);
 
-    connection.on(VoiceConnectionStatus.Disconnected, async () => {
-      try {
-        // Moved between channels or a brief network drop: Discord reconnects by itself.
-        await Promise.race([
-          entersState(connection, VoiceConnectionStatus.Signalling, 5000),
-          entersState(connection, VoiceConnectionStatus.Connecting, 5000),
-        ]);
-      } catch {
-        if (this.#connection !== connection) return; // replaced or disconnected on purpose
-        this.#connection = null;
-        if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
-        this.eventBus.log('voice', 'Lost the voice connection.', 'warn');
-        this.#onDisconnect();
-      }
-    });
+    // A voice server that goes away, or a failed reconnect: without a listener, Node ends the
+    // whole process on it. The connection's state says what comes next.
+    connection.on('error', (err) => this.eventBus.log('voice', `Voice connection: ${err.message}`, 'warn'));
 
+    // Replaced or left meanwhile: stop waiting at once, not after the whole 20 s.
+    const giveUp = new AbortController();
+    const timer = setTimeout(() => giveUp.abort(), 20_000);
+    connection.once(VoiceConnectionStatus.Destroyed, () => giveUp.abort());
     try {
-      await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
+      await entersState(connection, VoiceConnectionStatus.Ready, giveUp.signal);
     } catch {
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       if (this.#connection === connection) this.#connection = null;
       throw new Error(`Could not connect to voice channel ${channel.name}.`);
+    } finally {
+      clearTimeout(timer);
     }
     this.setBitrate(channel.bitrate);
+    this.#keepConnected(connection);
+  }
+
+  /**
+   * Brings a lost connection back. After a short drop it returns by itself, but while Discord
+   * is out of reach the library's one request to join again gets lost, and it would wait for
+   * the answer for ever. The song waits meanwhile, and goes on where it was.
+   */
+  #keepConnected(connection) {
+    let lostAt = null;
+    const timer = setInterval(() => {
+      const { status } = connection.state;
+      if (status === VoiceConnectionStatus.Destroyed) return clearInterval(timer); // left, or replaced
+      if (status === VoiceConnectionStatus.Ready) {
+        lostAt = null;
+      } else if (lostAt === null) {
+        lostAt = Date.now(); // a move or a short drop: that takes care of itself until the next look
+      } else if (Date.now() - lostAt < RECONNECT_MS) {
+        connection.rejoin();
+      } else {
+        clearInterval(timer);
+        this.#connection = null;
+        connection.destroy();
+        this.eventBus.log('voice', 'Lost the voice connection.', 'warn');
+        this.#onDisconnect();
+      }
+    }, this.retryMs);
+    timer.unref();
+  }
+
+  /**
+   * The library asks to join again the moment a try fails: over a hundred times a second when
+   * a voice server is gone. Here at most once per retry; #keepConnected asks again in time.
+   */
+  #unhurried(adapter) {
+    let askedAt = -Infinity;
+    return {
+      ...adapter,
+      sendPayload: (payload) => {
+        if (payload.d.channel_id) {
+          if (performance.now() - askedAt < this.retryMs * 0.9) return true;
+          askedAt = performance.now();
+        }
+        return adapter.sendPayload(payload);
+      },
+    };
   }
 
   setBitrate(bitrate) {
@@ -268,8 +322,9 @@ export class VoiceOutput {
     // a song over half an hour is fetched when its turn comes.
     if (track.duration > PRELOAD_MAX_SECONDS) return this.#discardPreload();
     if (!this.#connection || this.#current?.id === track.id) return;
-    const next = this.#preloaded;
-    if (next?.id === track.id && !next.download.failed) return;
+    // One that failed is kept too, and tried again when its turn comes: this runs every
+    // second, and would otherwise start yt-dlp over and over for a song YouTube refuses.
+    if (this.#preloaded?.id === track.id) return;
     this.#discardPreload();
     this.#preloaded = { id: track.id, download: new Download(this.ytDlp.stream(track)) };
   }
@@ -325,7 +380,9 @@ export class VoiceOutput {
     reader.pipe(ffmpeg.stdin);
     const audio = quiet(new PassThrough({ highWaterMark: BUFFER_BYTES }));
     quiet(ffmpeg.stdout).pipe(audio);
-    const processes = [ffmpeg, { kill: () => reader.destroy() }];
+    // Also close ffmpeg's output: killing ffmpeg is not enough. Nobody reads that pipe any
+    // more, so it would stay open and keep its read-ahead (some 4 MB) in memory for good.
+    const processes = [ffmpeg, { kill: () => { reader.destroy(); ffmpeg.stdout.destroy(); } }];
     const discard = () => {
       for (const child of processes) child.kill('SIGKILL');
       this.#release(download);

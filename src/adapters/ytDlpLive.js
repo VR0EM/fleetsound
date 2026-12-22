@@ -251,8 +251,15 @@ export class YtDlpLive {
     this.infos.delete(track.id);
     if (!info || Date.now() - info.at > INFO_TTL_MS) return null;
     const file = path.join(os.tmpdir(), `fleetsound-${track.id}.info.json`);
-    fs.writeFileSync(file, info.json);
-    return file;
+    try {
+      fs.writeFileSync(file, info.json);
+      return file;
+    } catch (err) {
+      // A full disk, most likely: look the song up again instead (thrown from here, it would end the process).
+      this.eventBus.log('yt-dlp', `Could not write ${file}: ${err.message}`, 'warn');
+      fs.rmSync(file, { force: true });
+      return null;
+    }
   }
 
   /**

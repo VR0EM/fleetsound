@@ -1,6 +1,7 @@
-import { Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { Client, Events, GatewayIntentBits, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 
 import { Admins } from '../admins.js';
+import { UserError } from '../core/errors.js';
 
 /** Slash commands registered in the guild. /jam stays in the Spotify app. */
 export const COMMANDS = [
@@ -131,6 +132,33 @@ export function inviteUrl(clientId) {
 }
 
 /**
+ * From the Web UI: brings FleetSound to `channel`, where the member who asks is. Only when
+ * it is in no channel (`current`): one click never takes it away from other listeners.
+ */
+export async function bringTo(channel, { current, join }) {
+  if (!channel) throw new UserError('Join a voice channel in Discord first; FleetSound comes to you there.');
+  if (current && current.id !== channel.id) {
+    throw new UserError(`FleetSound is already in ${current.name}. Go there, or use /join in Discord to move it.`);
+  }
+  if (!current) {
+    await join(channel).catch((err) => {
+      if (err instanceof UserError) throw err; // already says what is wrong
+      throw new UserError(`${err.message} Is FleetSound allowed to connect and speak there?`);
+    });
+  }
+  return { ok: true, channel: channel.name };
+}
+
+/**
+ * Whether a member may see a voice channel: they are in it, or Discord shows it to them.
+ * Someone Discord didn't tell us about yet sees what everyone in the server does.
+ */
+export function seesChannel(channel, userId) {
+  const { members, roles } = channel.guild;
+  return channel.members.has(userId) || channel.permissionsFor(members.cache.get(userId) ?? roles.everyone).has(PermissionFlagsBits.ViewChannel);
+}
+
+/**
  * Connects the bot to Discord: slash commands and panel buttons go through the shared
  * DiscordAdapter, voice-channel membership feeds the engine's auto-disconnect, and one
  * "now playing" panel follows the music in the channel where people use FleetSound.
@@ -142,8 +170,33 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     const channel = output.connectedChannelId && client.channels.cache.get(output.connectedChannelId);
     if (!channel) return;
     const people = [...channel.members.filter((m) => !m.user.bot).values()];
-    engine.setVoiceListeners(people.map((m) => m.displayName), people.map((m) => m.id));
+    engine.setVoiceListeners(people.map((m) => m.displayName), people.map((m) => m.id), people.map((m) => m.displayAvatarURL({ size: 64 })));
   }
+
+  /** Joins a voice channel; the engine counts as in it at once, so a song can be looked up meanwhile. */
+  async function joinChannel(channel) {
+    // Discord never answers a bot that may not connect; asking anyway would cost the channel it is in.
+    if (!channel.joinable) throw new UserError(`FleetSound cannot join ${channel.name}: it is full, or FleetSound is not allowed to connect there.`);
+    const joining = output.connect(channel).then(syncListeners, (err) => {
+      // Not when another join took over meanwhile: that one stands.
+      if (!output.connectedChannelId) engine.leaveVoice('Could not join');
+      throw err;
+    });
+    engine.joinVoice(channel.name);
+    return joining;
+  }
+
+  discord.joinMember = (userId) => {
+    const channelId = output.connectedChannelId;
+    return bringTo(client.guilds.cache.get(config.discordGuildId)?.voiceStates.cache.get(userId)?.channel, {
+      current: channelId && { id: channelId, name: seesChannel(client.channels.cache.get(channelId), userId) ? engine.voiceChannel.name : 'another channel' },
+      join: async (channel) => {
+        await joinChannel(channel);
+        // Nobody used a command yet (after a restart, say): the panel goes to the voice channel's own chat.
+        panel.channel ??= channel;
+      },
+    });
+  };
 
   // A voice connection that drops for good (not a deliberate leave) ends the session.
   output.onDisconnect(() => engine.leaveVoice('Voice connection lost'));
@@ -239,6 +292,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
           return member && { id: member.id, name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
         },
         isAdmin: (userId) => admins.check(userId),
+        meet: (userId) => guild.members.fetch(userId), // known from then on, for their roles
+        sees: (userId) => {
+          const channel = client.channels.cache.get(output.connectedChannelId);
+          return !channel || seesChannel(channel, userId);
+        },
       });
       await guild.commands.set(COMMANDS);
       eventBus.log('discord', `Logged in as ${client.user.tag}; ${COMMANDS.length} commands ready in ${guild.name}.`, 'success');
@@ -250,7 +308,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
   client.on(Events.VoiceStateUpdate, (before, after) => {
     if (after.guild.id !== config.discordGuildId) return;
     if (after.id === client.user.id) {
-      if (!after.channelId && engine.voiceChannel.connected) engine.leaveVoice('Disconnected from Discord');
+      // Moving with /join leaves the old channel first: that is not the end of the session.
+      if (!after.channelId && engine.voiceChannel.connected && !output.connecting) engine.leaveVoice('Disconnected from Discord');
       else if (after.channelId && after.channelId !== before.channelId) {
         engine.joinVoice(after.channel.name);
         setImmediate(syncListeners); // moved by someone: count who is in the new channel
@@ -352,11 +411,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       // Joining (1–2 s) and looking up the song (about 3 s) run side by side.
       let joining = null;
       if (['play', 'join', 'sound', 'favorites'].includes(name) && output.connectedChannelId !== memberChannel.id) {
-        joining = output.connect(memberChannel).then(syncListeners, (err) => {
-          engine.leaveVoice('Could not join');
-          throw err;
-        });
-        engine.joinVoice(memberChannel.name);
+        joining = joinChannel(memberChannel);
       }
 
       const [res] = await Promise.all([

@@ -4,11 +4,13 @@ import { cleanTrack, plain } from './titles.js';
 export const HANDOVER_POLICIES = ['queue_priority', 'spotify_priority', 'strict_lock'];
 export const LOOP_MODES = ['off', 'track', 'queue'];
 
-const NOT_IN_VOICE = 'FleetSound is not in a voice channel. Use /join first.';
+const NOT_IN_VOICE = 'FleetSound is not in a voice channel. Bring it to yours first, or use /join in Discord.';
 const MAX_HISTORY = 100;
 // After FleetSound pauses Spotify itself, a "playing" event already on its way is stale.
 const SPOTIFY_QUIET_MS = 3000;
 export const AUTOPLAY = 'Autoplay'; // who "requested" the songs autoplay picks
+// This many songs in a row that will not play: it is not the songs, so the queue waits.
+const GIVE_UP_AFTER = 3;
 
 /**
  * Where a new song by `requestedBy` goes in a fair queue: everyone's first song before
@@ -69,6 +71,7 @@ const SILENT_OUTPUT = {
 export class AudioEngine {
   #playToken = 0;
   #fillingFor = null; // the song autoplay looked up a follow-up for
+  #refused = []; // the songs that would not play, since the last one that did
   #known = null; // who was in the voice channel at the last count; null right after joining
   #spotifyQuietUntil = 0;
 
@@ -208,6 +211,7 @@ export class AudioEngine {
     this.#known = null; // who is already there did not just arrive
     this.voiceChannel.connected = true;
     this.voiceChannel.name = channelName;
+    if (this.output.live) this.#forgetListeners(); // counted anew once Discord says who is there
     if (!this.output.live && this.voiceChannel.listeners.length === 0) {
       this.voiceChannel.listeners = ['You (Admin)'];
     }
@@ -215,6 +219,11 @@ export class AudioEngine {
     this.eventBus.log('discord', `Connected to voice channel ${channelName}.`, 'success');
     this.#broadcast();
     return { ok: true };
+  }
+
+  #forgetListeners() {
+    this.voiceChannel.listeners = [];
+    this.voiceChannel.avatars = [];
   }
 
   leaveVoice(reason = 'Manual disconnect') {
@@ -228,6 +237,10 @@ export class AudioEngine {
     this.output.disconnect();
     this.#known = null;
     this.voiceChannel.connected = false;
+    if (this.output.live) {
+      this.voiceChannel.name = null;
+      this.#forgetListeners();
+    }
     this.isPlaying = false;
     this.activeSource = 'IDLE';
     this.autoDisconnectCountdown = null;
@@ -237,10 +250,10 @@ export class AudioEngine {
   }
 
   /**
-   * Who is in the voice channel now (names, and their Discord ids when known); newcomers
+   * Who is in the voice channel now (names, and their Discord ids and avatars when known); newcomers
    * are announced as 'arrived' { id, name }, for intros.
    */
-  setVoiceListeners(listeners, ids = listeners) {
+  setVoiceListeners(listeners, ids = listeners, avatars = []) {
     const known = this.#known;
     this.#known = this.voiceChannel.connected ? ids : null;
     if (known) {
@@ -249,6 +262,7 @@ export class AudioEngine {
       });
     }
     this.voiceChannel.listeners = listeners;
+    this.voiceChannel.avatars = avatars; // their pictures (https), in the same order
     if (this.voiceChannel.connected && listeners.length === 0) {
       this.autoDisconnectCountdown = this.autoDisconnectDefault;
       this.eventBus.log(
@@ -271,7 +285,7 @@ export class AudioEngine {
     input = input.trim();
     if (!this.voiceChannel.connected) {
       // A live bot can only join the channel of whoever asks, which the Discord gateway handles.
-      if (this.output.live) throw new UserError('FleetSound is not in a voice channel. Use /play or /join in Discord.');
+      if (this.output.live) throw new UserError(NOT_IN_VOICE);
       this.joinVoice();
     }
 
@@ -301,7 +315,7 @@ export class AudioEngine {
   /** Songs already known (favourites): queued as they are, without looking them up again. */
   enqueueSaved(saved, requestedBy, requesterId = null) {
     if (!this.voiceChannel.connected) {
-      if (this.output.live) throw new UserError('FleetSound is not in a voice channel. Use /play or /join in Discord.');
+      if (this.output.live) throw new UserError(NOT_IN_VOICE);
       this.joinVoice();
     }
     return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy, requesterId);
@@ -477,7 +491,7 @@ export class AudioEngine {
     }
     if (this.activeSource === 'SPOTIFY_CONNECT') {
       const res = playing ? this.connect.play() : this.connect.pause();
-      if (!res.ok) return res;
+      if (!res.ok) return playing && this.#queueOverPausedSpotify(actor) ? { ok: true, isPlaying: true } : res;
     }
     this.isPlaying = playing;
     if (this.activeSource !== 'SPOTIFY_CONNECT') {
@@ -489,10 +503,19 @@ export class AudioEngine {
     return { ok: true, isPlaying: playing };
   }
 
+  /** Spotify is paused and only its own app can resume it: play and skip go to the waiting queue. */
+  #queueOverPausedSpotify(actor) {
+    if (this.isPlaying || !this.queue.length || this.handoverPolicy === 'strict_lock') return false;
+    this.eventBus.log('engine', `Spotify is paused — Queue starts for ${actor}.`, 'info');
+    this.#startNextQueueTrack();
+    this.#broadcast();
+    return true;
+  }
+
   skip(actor = 'Web UI') {
     if (this.activeSource === 'SPOTIFY_CONNECT') {
       const res = this.connect.next();
-      if (!res.ok) return res;
+      if (!res.ok) return this.#queueOverPausedSpotify(actor) ? { ok: true, currentTrack: this.currentTrack } : res;
       // A live device answers with an event later; until then the new track is unknown.
       return { ok: true, currentTrack: this.output.live ? null : this.currentTrack, pending: this.output.live };
     }
@@ -604,11 +627,19 @@ export class AudioEngine {
   }
 
   clearQueue(actor = 'Web UI') {
-    const count = this.queue.length;
+    const cleared = this.queue.map((track, index) => ({ track, index }));
     this.queue = [];
-    this.eventBus.log('engine', `Queue cleared by ${actor} (${count} tracks).`, 'info');
+    this.eventBus.log('engine', `Queue cleared by ${actor} (${cleared.length} tracks).`, 'info');
     this.#broadcast();
-    return { ok: true, removed: count };
+    return { ok: true, removed: cleared.length, cleared };
+  }
+
+  /** Undo: puts removed songs ({ track, index }) back where they were. */
+  putBack(items, actor = 'Web UI') {
+    for (const { track, index } of items) this.queue.splice(Math.min(index, this.queue.length), 0, track);
+    this.eventBus.log('engine', `Put back ${items.length} removed tracks (${actor}).`, 'info');
+    this.#broadcast();
+    return { ok: true };
   }
 
   /** Remove by 1-based position in the queue, as people see it in /queue. */
@@ -629,7 +660,7 @@ export class AudioEngine {
     const [removed] = this.queue.splice(idx, 1);
     this.eventBus.log('engine', `Removed "${removed.title}" from queue (${actor}).`, 'info');
     this.#broadcast();
-    return { ok: true };
+    return { ok: true, cleared: [{ track: removed, index: idx }] };
   }
 
   /** Moves a song to a 0-based place in the queue (dragged there in the Web UI). */
@@ -700,12 +731,12 @@ export class AudioEngine {
       .catch((err) => this.eventBus.log('engine', `Autoplay found nothing: ${err.message}`, 'warn'));
   }
 
-  /** A queue track played to its end: repeat it, or move on (keeping it for queue repeat). */
   /** A live bot outside a voice channel: starting a track would fail, and skip the queue away. */
   #notInVoice() {
     return this.output.live && !this.voiceChannel.connected;
   }
 
+  /** A queue track played to its end: repeat it, or move on (keeping it for queue repeat). */
   #trackEnded() {
     // A track that "ends" within seconds failed; repeating it would loop on the failure.
     if (this.loopMode === 'track' && this.currentTrack.elapsed >= 3) {
@@ -735,15 +766,30 @@ export class AudioEngine {
     this.output
       .play(track, { offset: track.elapsed, volume: this.volume })
       .then(() => {
-        if (token === this.#playToken && !this.isPlaying) this.output.pause();
+        if (token !== this.#playToken) return;
+        this.#refused = [];
+        if (!this.isPlaying) this.output.pause();
       })
       .catch((err) => {
         if (token !== this.#playToken) return;
         this.eventBus.log('ffmpeg', `Could not play "${track.title}": ${err.message}`, 'error');
         if (this.#notInVoice()) return; // lost the channel: keep the queue for later
-        this.#startNextQueueTrack();
+        this.#refused.push(track);
+        if (this.#refused.length >= GIVE_UP_AFTER) this.#giveUp(err);
+        else this.#startNextQueueTrack();
         this.#broadcast();
       });
+  }
+
+  /** YouTube refuses everything, or the network is down: stop, with every song back in the queue. */
+  #giveUp(err) {
+    this.queue.unshift(...this.#refused);
+    this.#refused = [];
+    this.output.stop();
+    this.currentTrack = null;
+    this.isPlaying = false;
+    this.activeSource = 'IDLE';
+    this.eventBus.log('engine', `Stopped: ${GIVE_UP_AFTER} songs in a row would not play (${err.message}). The queue is kept; play tries again.`, 'error');
   }
 
   #startNextQueueTrack() {

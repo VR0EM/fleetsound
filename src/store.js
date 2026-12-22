@@ -1,11 +1,22 @@
 import fs from 'node:fs';
 
-/** The engine state saved by keepState, or null on a first start (or an unreadable file). */
+/**
+ * The engine state saved by keepState, or null on a first start (or an unreadable file).
+ * An unreadable one is set aside: the next save would replace it, and everyone's
+ * favourites and intros with it.
+ */
 export function loadState(path) {
   try {
     return JSON.parse(fs.readFileSync(path, 'utf8'));
   } catch (err) {
-    if (err.code !== 'ENOENT') console.warn(`Ignoring ${path}: ${err.message}`);
+    if (err.code === 'ENOENT') return null;
+    const aside = `${path}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      fs.renameSync(path, aside);
+      console.warn(`Could not read ${path} (${err.message}); starting afresh, the old file is ${aside}.`);
+    } catch {
+      console.warn(`Ignoring ${path}: ${err.message}`);
+    }
     return null;
   }
 }
