@@ -12,16 +12,38 @@ const API = 'https://lrclib.net/api';
 const CACHE_SIZE = 100;
 const TIMEOUT_MS = 8000;
 
+// Anyone can add lyrics to LRCLIB, so what comes back is held to more than any real song
+// needs. Without these, one line with thousands of times on it grew into 145 MB.
+const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
+const MAX_LRC = 200_000; // characters
+const MAX_RAW_LINE = 1000;
+const MAX_LINES = 1000;
+const MAX_LINE = 300;
+
 /** LRC text → [{ at: seconds, text }], in order; empty lines kept as pauses. */
 export function parseLrc(lrc = '') {
   const lines = [];
-  for (const raw of String(lrc).split('\n')) {
+  for (const line of String(lrc).slice(0, MAX_LRC).split('\n')) {
+    if (lines.length >= MAX_LINES) break;
+    const raw = line.slice(0, MAX_RAW_LINE);
     const stamps = [...raw.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
     if (!stamps.length) continue;
-    const text = raw.replace(/\[[^\]]*\]/g, '').trim();
+    const text = raw.replace(/\[[^[\]]*\]/g, '').trim().slice(0, MAX_LINE);
     for (const [, m, s] of stamps) lines.push({ at: Number(m) * 60 + Number(s), text });
   }
-  return lines.sort((a, b) => a.at - b.at);
+  return lines.sort((a, b) => a.at - b.at).slice(0, MAX_LINES);
+}
+
+/** The JSON in `res`, unless it is far larger than an answer should be. */
+async function readJson(res) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > MAX_ANSWER_BYTES) throw new Error('its answer is too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 /**
@@ -72,7 +94,7 @@ export class Lyrics {
       ]);
       lines = parseLrc(bestMatch([exact, ...(Array.isArray(found) ? found : [])], track)?.syncedLyrics);
     } catch (err) {
-      this.eventBus?.log('lyrics', `Could not reach LRCLIB: ${err.message}`, 'warn');
+      this.eventBus?.log('lyrics', `Could not get lyrics from LRCLIB: ${err.message}`, 'warn');
       return []; // not cached: maybe next time
     }
     this.#cache.set(key, lines);
@@ -84,7 +106,7 @@ export class Lyrics {
     const res = await this.fetch(API + path, { headers: { 'User-Agent': 'FleetSound' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    return readJson(res);
   }
 }
 

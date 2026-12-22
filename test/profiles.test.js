@@ -91,10 +91,12 @@ test('profiles follow the Discord id: a new nickname keeps them, an old one gets
   assert.equal(profiles.intro({ id: '111', name: 'Maya the Great' }), 'wow');
   assert.equal(profiles.intro({ id: '222', name: 'Maya' }), null);
 
-  // Saved by name before ids: moves to the id the first time that member is seen.
-  profiles.restore({ Sam: { intro: 'airhorn', favorites: [] } });
-  assert.equal(profiles.intro({ id: '333', name: 'Sam' }), 'airhorn');
-  assert.deepEqual(Object.keys(profiles.persistent()).sort(), ['111', '333']);
+  // A nickname is free to choose: one that is someone's id opens nothing, and takes nothing away.
+  const thief = { id: '222', name: '111' };
+  assert.equal(profiles.intro(thief), null);
+  assert.deepEqual(profiles.summary(thief), {});
+  assert.deepEqual(profiles.favorites({ id: null, name: '111' }), []); // a sign-in without an id
+  assert.equal(profiles.intro(maya), 'wow');
 });
 
 test('a newcomer is recognised by id, not by a nickname change', () => {

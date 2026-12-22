@@ -7,7 +7,7 @@ import { UserError } from '../src/core/errors.js';
 import { AudioEngine } from '../src/core/audioEngine.js';
 import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
 import { SpotifyLive, parseEmbed, spotifyRef } from '../src/adapters/spotifyLive.js';
-import { isYouTubeUrl, targetFor } from '../src/adapters/ytDlpLive.js';
+import { targetFor } from '../src/adapters/ytDlpLive.js';
 import { PassThrough } from 'node:stream';
 import { bufferReady, ffmpegArgs } from '../src/adapters/voiceOutput.js';
 import { COMMANDS, bringTo, seesChannel } from '../src/adapters/discordGateway.js';
@@ -146,13 +146,25 @@ describe('AudioEngine with a live output', () => {
 });
 
 describe('Live adapter helpers', () => {
-  it('only passes YouTube links to yt-dlp; everything else is a search', () => {
-    assert.equal(targetFor('https://youtu.be/abc'), 'https://youtu.be/abc');
-    assert.equal(targetFor('https://music.youtube.com/watch?v=x'), 'https://music.youtube.com/watch?v=x');
-    assert.equal(targetFor('http://192.168.1.1/admin'), 'ytsearch5:http://192.168.1.1/admin');
-    assert.equal(targetFor('https://evil-youtube.com/x'), 'ytsearch5:https://evil-youtube.com/x');
-    assert.equal(targetFor('--exec rm'), 'ytsearch5:--exec rm');
-    assert.equal(isYouTubeUrl('file:///etc/passwd'), false);
+  it('hands yt-dlp a YouTube video or playlist, written anew; everything else is a search', () => {
+    const video = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    for (const link of ['https://youtu.be/dQw4w9WgXcQ?t=30&list=WL', 'https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'https://m.youtube.com/shorts/dQw4w9WgXcQ', 'https://www.youtube.com/live/dQw4w9WgXcQ', `${video}&list=WL&index=3`, `${video}#__youtubedl_smuggle=y`]) {
+      assert.equal(targetFor(link), video, link);
+    }
+    assert.equal(targetFor('https://music.youtube.com/playlist?list=PL123&si=x'), 'https://www.youtube.com/playlist?list=PL123');
+    for (const other of ['http://192.168.1.1/admin', 'https://evil-youtube.com/x', '--exec rm', 'file:///etc/passwd', 'https://consent.youtube.com/m?continue=http://192.168.1.1/']) {
+      assert.equal(targetFor(other), `ytsearch5:${other}`);
+    }
+  });
+
+  it("refuses other YouTube pages: the cookies' owner's own lists, and links that lead elsewhere", () => {
+    for (const link of ['playlist?list=WL', 'playlist?list=ll']) {
+      assert.throws(() => targetFor(`https://www.youtube.com/${link}`), /private YouTube list/, link);
+    }
+    // yt-dlp reads browse/VLWL as Watch later, the front page as recommendations, and "\@" as another host.
+    for (const link of ['https://music.youtube.com/browse/VLWL', 'https://music.youtube.com/library', 'https://www.youtube.com/', 'https://www.youtube.com/feed/history', 'https://www.youtube.com/watch?list=WL', 'https://www.youtube.com/redirect?q=http://192.168.1.1/', 'http://www.youtube.com\\@192.168.1.1/x', 'https://www.youtube.com/%zz']) {
+      assert.throws(() => targetFor(link), /not a video or a playlist/, link);
+    }
   });
 
   it('recognizes Spotify tracks, albums and playlists in links and URIs', () => {

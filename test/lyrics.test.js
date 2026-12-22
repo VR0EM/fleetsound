@@ -18,12 +18,27 @@ test('reads LRC lines in time order, with repeated stamps', () => {
   ]);
 });
 
+test('hostile lyrics stay small and quick', async () => {
+  const times = parseLrc('[00:01.00]'.repeat(4000) + 'x'.repeat(40_000)); // was 145 MB
+  assert.ok(JSON.stringify(times).length < 100_000);
+  const many = parseLrc(`${'[00:01.00]'.repeat(50)}${'x'.repeat(500)}\n`.repeat(5000));
+  assert.equal(many.length, 1000);
+  assert.equal(many[0].text.length, 300);
+
+  const start = performance.now();
+  parseLrc('[00:01.00]' + '['.repeat(200_000)); // was 15 s, with the bot silent
+  assert.ok(performance.now() - start < 500);
+
+  const lyrics = new Lyrics({ fetch: async () => new Response('['.repeat(6 * 1024 * 1024)) });
+  assert.deepEqual(await lyrics.get({ title: 'Song', artist: 'Band', duration: 100 }), []);
+});
+
 function fakeLrclib(routes) {
   const calls = [];
   const fetch = async (url) => {
     calls.push(url);
     const body = routes(new URL(url));
-    return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body };
+    return new Response(JSON.stringify(body ?? null), { status: body === undefined ? 404 : 200 });
   };
   return { fetch, calls };
 }
@@ -47,7 +62,7 @@ test('asks LRCLIB once per song, falls back to search by length, and caches', as
 test('says nothing when turned off or offline, and tries again later', async () => {
   assert.deepEqual(await new Lyrics({ enabled: false, fetch: () => assert.fail('no request') }).get({ title: 'x', artist: 'y' }), []);
   let up = false;
-  const lyrics = new Lyrics({ fetch: async () => { if (!up) throw new Error('offline'); return { ok: true, status: 200, json: async () => ({ syncedLyrics: '[00:01.00]hi' }) }; } });
+  const lyrics = new Lyrics({ fetch: async () => { if (!up) throw new Error('offline'); return Response.json({ syncedLyrics: '[00:01.00]hi' }); } });
   assert.deepEqual(await lyrics.get({ title: 'x', artist: 'y' }), []);
   up = true;
   assert.deepEqual(await lyrics.get({ title: 'x', artist: 'y' }), [{ at: 1, text: 'hi' }]);

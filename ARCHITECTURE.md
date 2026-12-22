@@ -100,11 +100,11 @@ Two switches in the engine, saved with the queue. *Take turns* places a new song
 
 ## Intros and favourites
 
-`src/profiles.js` keeps, per person (by Discord user id, so a new nickname loses nothing), an intro sound and up to 500 favourite songs, in the state file. Profiles saved by name before ids were used move to the id the first time that member is seen. The engine announces newcomers to the voice channel as `arrived` events (not who is there when FleetSound joins), and the soundboard plays their intro, at most once a minute each. A favourite is saved with its link, title, artist and length, so `/favorites` queues it without a new lookup.
+`src/profiles.js` keeps, per person (by Discord user id, so a new nickname loses nothing), an intro sound and up to 500 favourite songs, in the state file. A nickname never opens a profile: everyone picks their own, someone else's id included. The engine announces newcomers to the voice channel as `arrived` events (not who is there when FleetSound joins), and the soundboard plays their intro, at most once a minute each. A favourite is saved with its link, title, artist and length, so `/favorites` queues it without a new lookup.
 
 ## Lyrics
 
-`src/lyrics.js` asks [LRCLIB](https://lrclib.net) for synced lyrics when a browser opens them: first the exact song (artist, title, length), then a search, taking a result within five seconds of the song's length. YouTube titles are cleaned first ("Artist - Song (Official Video)" becomes the artist and the song). Results are cached per song, and lookups for the same song share one request. The browser lights the line by the song's position, moving between the server's one-second ticks.
+`src/lyrics.js` asks [LRCLIB](https://lrclib.net) for synced lyrics when a browser opens them: first the exact song (artist, title, length), then a search, taking a result within five seconds of the song's length. YouTube titles are cleaned first ("Artist - Song (Official Video)" becomes the artist and the song). Anyone can add lyrics there, so the size of an answer, its lines and their length are capped. Results are cached per song, and lookups for the same song share one request. The browser lights the line by the song's position, moving between the server's one-second ticks.
 
 ## Not planned, on purpose
 

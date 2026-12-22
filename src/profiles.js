@@ -3,8 +3,8 @@ import { UserError } from './core/errors.js';
 /**
  * What each person keeps: an intro sound that plays when they join the voice channel, and
  * their favourite songs. Saved in STATE_PATH, by Discord user id, so a new nickname loses
- * nothing and someone taking an old one gets nothing. `who` is { id, name }, or just a
- * name where there is no id (the simulation).
+ * nothing and taking someone else's gets nothing. `who` is { id, name }, or just a name
+ * where there is no id (the simulation).
  */
 
 const MAX_FAVORITES = 500;
@@ -14,7 +14,8 @@ export function songKey(track) {
   return /^https:\/\//.test(track.sourceUrl ?? '') ? track.sourceUrl : `${track.artist}|${track.title}`.toLowerCase();
 }
 
-const keyOf = (who) => (typeof who === 'string' ? who : who?.id || who?.name || '');
+// Never the name of someone with an account: a nickname is theirs to choose, another's id included.
+const keyOf = (who) => (typeof who === 'string' ? who : who?.id ?? '');
 
 export class Profiles {
   #people = new Map(); // id (or name) → { intro, favorites: [{ title, artist, duration, thumbnail, sourceUrl }] }
@@ -40,7 +41,7 @@ export class Profiles {
    * production, as they are nobody else's business; everyone's in the simulation.
    */
   summary(who = null) {
-    const own = who && this.#key(who);
+    const own = who && keyOf(who);
     return Object.fromEntries(
       [...this.#people]
         .filter(([key]) => !who || key === own)
@@ -48,18 +49,8 @@ export class Profiles {
     );
   }
 
-  /** The key for `who`; a profile saved by name (before ids) moves to their id once seen. */
-  #key(who) {
-    if (who?.id && who.name && !this.#people.has(who.id) && this.#people.has(who.name)) {
-      this.#people.set(who.id, this.#people.get(who.name));
-      this.#people.delete(who.name);
-      queueMicrotask(() => this.#changed());
-    }
-    return keyOf(who);
-  }
-
   #person(who) {
-    const key = this.#key(who);
+    const key = keyOf(who);
     if (!this.#people.has(key)) this.#people.set(key, { intro: null, favorites: [] });
     return this.#people.get(key);
   }
@@ -69,7 +60,7 @@ export class Profiles {
   }
 
   intro(who) {
-    return this.#people.get(this.#key(who))?.intro ?? null;
+    return this.#people.get(keyOf(who))?.intro ?? null;
   }
 
   setIntro(who, sound) {
@@ -90,7 +81,7 @@ export class Profiles {
   }
 
   favorites(who) {
-    return [...(this.#people.get(this.#key(who))?.favorites ?? [])];
+    return [...(this.#people.get(keyOf(who))?.favorites ?? [])];
   }
 
   /** The favourite with this key (see songKey). */

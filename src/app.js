@@ -234,10 +234,10 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     await engine.enqueue('https://open.spotify.com/track/golden', 'Sam', 'discord');
   }
 
-  // Who an intro or favourite belongs to: { id, name } for a Discord member (an older sign-in
-  // has no id yet: its name), or in the simulation whoever you send as.
+  // Who an intro or favourite belongs to: { id, name } for a Discord member, or in the
+  // simulation whoever you send as.
   const person = (viewer, user) => {
-    if (viewer.name) return viewer.id ? { id: viewer.id, name: viewer.name } : viewer.name;
+    if (viewer.id) return { id: viewer.id, name: viewer.name };
     if (config.mode === 'production') throw new UserError('Sign in with Discord to keep an intro and favourites.');
     return userName(user, 'You (Admin)');
   };
@@ -246,7 +246,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   // as you can act as anyone there).
   const ownProfiles = (viewer) => {
     if (config.mode !== 'production') return profiles.summary();
-    return viewer.name ? profiles.summary({ id: viewer.id, name: viewer.name }) : {};
+    return viewer.id ? profiles.summary(person(viewer)) : {};
   };
 
   // Settings, volumes, stopping, the whole queue, Spotify and removing sounds: only for
@@ -501,7 +501,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       if (req.method === 'GET' && pathname === '/api/suggest') {
         const query = url.searchParams.get('q') ?? '';
         if (query.length > 100) throw new UserError('"q" is longer than 100 characters.');
-        const who = viewer.name ? person(viewer) : config.mode === 'production' ? null : userName(url.searchParams.get('user') ?? undefined, 'You (Admin)');
+        const who = viewer.id ? person(viewer) : config.mode === 'production' ? null : userName(url.searchParams.get('user') ?? undefined, 'You (Admin)');
         return sendJson(res, 200, { ok: true, items: await suggestions.for(query, who) });
       }
 

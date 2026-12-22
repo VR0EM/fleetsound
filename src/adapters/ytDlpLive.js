@@ -19,21 +19,20 @@ function parseJson(text) {
   }
 }
 
-/** Only YouTube links are passed through as URLs; anything else is a search. */
-export function isYouTubeUrl(input) {
+/** `input` as a URL if it is a YouTube link, else null: only those reach yt-dlp as links, the rest is a search. */
+function youTubeUrl(input) {
   try {
-    const { protocol, hostname } = new URL(input);
-    return /^https?:$/.test(protocol) && /(^|\.)(youtube\.com|youtu\.be)$/.test(hostname);
+    const url = new URL(input);
+    return /^https?:$/.test(url.protocol) && /^((www|m|music)\.)?(youtube\.com|youtu\.be)$/.test(url.hostname) ? url : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /** A YouTube playlist page (youtube.com/playlist?list=…); a video inside a playlist stays one video. */
 export function isYouTubePlaylist(input) {
-  if (!isYouTubeUrl(input)) return false;
-  const url = new URL(input);
-  return url.pathname === '/playlist' && url.searchParams.has('list');
+  const url = youTubeUrl(input);
+  return url?.pathname === '/playlist' && url.searchParams.has('list');
 }
 
 export const MAX_PLAYLIST_TRACKS = 100;
@@ -52,11 +51,30 @@ const INFO_MAX = 8;
 // otherwise download forever into memory. Costs nothing extra for ordinary songs.
 export const SEARCH_DEPTH = 5;
 export const PLAYABLE = '!is_live & duration <=? 7200';
+// Whatever a link turns into, yt-dlp only talks to YouTube: never to another site, or to
+// something on the network FleetSound runs in.
+const ONLY_YOUTUBE = ['--ies', 'youtube.*'];
 const MAX_DOWNLOADS_REACHED = 101; // yt-dlp's exit code once --max-downloads is hit
 
-/** The yt-dlp target for a user's input: the link itself, or a search. */
+// With a cookies.txt, yt-dlp is signed in as its owner: Watch later, liked videos and the
+// history are theirs, not for everyone who can queue a song.
+const PRIVATE_LISTS = /^(WL|LL|LM|HL)$/i;
+
+/**
+ * The yt-dlp target for a user's input: a YouTube video or playlist, or a search. A link is
+ * written anew from the id in it, never passed on as it came: yt-dlp reads
+ * "http://youtube.com\@other.host" as other.host, and youtube.com/browse/VLWL as Watch later.
+ */
 export function targetFor(input) {
-  return isYouTubeUrl(input) ? input : `ytsearch${SEARCH_DEPTH}:${input}`;
+  const url = youTubeUrl(input);
+  if (!url) return `ytsearch${SEARCH_DEPTH}:${input}`;
+  const inPath = url.hostname.endsWith('youtu.be') ? /^\/([^/]+)/ : /^\/(?:shorts|live|embed|v)\/([^/]+)/;
+  const id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(inPath)?.[1];
+  if (/^[\w-]{11}$/.test(id ?? '')) return `https://www.youtube.com/watch?v=${id}`;
+  const list = isYouTubePlaylist(input) ? url.searchParams.get('list') : '';
+  if (PRIVATE_LISTS.test(list)) throw new UserError('That is a private YouTube list. Share a public playlist or a video instead.');
+  if (/^[\w-]+$/.test(list)) return `https://www.youtube.com/playlist?list=${list}`;
+  throw new UserError('That YouTube link is not a video or a playlist.');
 }
 
 /** Real yt-dlp: resolves queries to tracks, and streams a track's audio. */
@@ -105,7 +123,7 @@ export class YtDlpLive {
   #baseArgs({ filter = true } = {}) {
     const cookieArgs = this.#hasCookies() ? ['--cookies', this.cookiesPath] : [];
     const filterArgs = filter ? ['--match-filter', PLAYABLE, '--max-downloads', '1'] : [];
-    return ['--no-playlist', '--no-warnings', '-f', 'bestaudio/best', ...filterArgs, ...cookieArgs];
+    return [...ONLY_YOUTUBE, '--no-playlist', '--no-warnings', '-f', 'bestaudio/best', ...filterArgs, ...cookieArgs];
   }
 
   async #ytDlp(args, options) {
@@ -154,7 +172,7 @@ export class YtDlpLive {
   async #resolvePlaylist(url, requestedBy, origin) {
     // A flat listing (entries only, filtered below), so no per-video filter or download limit.
     const info = parseJson(
-      await this.#ytDlp(['--flat-playlist', '--playlist-end', String(MAX_PLAYLIST_TRACKS), '--dump-single-json', '--', url], { filter: false })
+      await this.#ytDlp(['--flat-playlist', '--playlist-end', String(MAX_PLAYLIST_TRACKS), '--dump-single-json', '--', targetFor(url)], { filter: false })
     );
     const tracks = (info.entries ?? [])
       .filter((e) => e.id && e.duration && e.duration <= MAX_TRACK_SECONDS && !e.live_status?.includes('live'))
@@ -189,7 +207,7 @@ export class YtDlpLive {
     const { stdout } = await run(
       this.binary,
       [
-        '--no-warnings', '--flat-playlist', '--playlist-end', '12', '--dump-single-json',
+        ...ONLY_YOUTUBE, '--no-warnings', '--flat-playlist', '--playlist-end', '12', '--dump-single-json',
         ...(this.#hasCookies() ? ['--cookies', this.cookiesPath] : []),
         '--', `https://www.youtube.com/watch?v=${id}&list=RD${id}`,
       ],

@@ -250,7 +250,7 @@ export class AudioEngine {
   }
 
   /**
-   * Who is in the voice channel now (names, and their Discord ids and avatars when known); newcomers
+   * Who is in the voice channel now (names, their Discord ids, or the names again in the simulation, and avatars); newcomers
    * are announced as 'arrived' { id, name }, for intros.
    */
   setVoiceListeners(listeners, ids = listeners, avatars = []) {
@@ -258,7 +258,7 @@ export class AudioEngine {
     this.#known = this.voiceChannel.connected ? ids : null;
     if (known) {
       ids.forEach((id, i) => {
-        if (!known.includes(id)) this.eventBus.emit('arrived', { id: id === listeners[i] ? null : id, name: listeners[i] });
+        if (!known.includes(id)) this.eventBus.emit('arrived', { id, name: listeners[i] });
       });
     }
     this.voiceChannel.listeners = listeners;

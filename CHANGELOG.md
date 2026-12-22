@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 (2026-12-22)
+
+A security release: please update. Each of these needed someone who can already use FleetSound, except the lyrics, which anyone can add to LRCLIB.
+
+- **YouTube links lead to YouTube only.** A specially written link could make yt-dlp visit another address, also one on your own network. FleetSound now builds each link anew from the video or playlist in it, and yt-dlp only talks to YouTube.
+- **Your own YouTube lists stay yours.** With a `cookies.txt`, others could queue from your *Watch later*, liked videos and recommendations. Those are refused now. Links to a channel, a clip or a search page no longer work either: use a video or a playlist.
+- **Favourites and intros can't be taken over.** Someone could get another member's by choosing a certain nickname. They now belong to the Discord account alone.
+- **Oversized lyrics no longer stall FleetSound.** Lyrics made to be huge could fill its memory or hold up the music; what comes from LRCLIB is now limited in size.
+
 ## 1.3.0 (2026-12-22)
 
 - **Bring FleetSound in from the web remote.** While it is in no voice channel, *Join my voice channel* brings it to the one you are in, without `/join` in Discord. It never takes FleetSound away from a channel it is already in.
