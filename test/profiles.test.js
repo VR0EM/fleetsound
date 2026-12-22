@@ -81,7 +81,7 @@ test('profiles survive a restart and skip anything malformed', () => {
   again.restore(JSON.parse(JSON.stringify(profiles.persistent())));
   assert.deepEqual(again.summary(), profiles.summary());
   again.restore({ Bob: { intro: 5, favorites: [null, { title: 1 }] } });
-  assert.deepEqual(again.summary().Bob, { intro: null, liked: [] });
+  assert.deepEqual(again.summary().Bob, { intro: null, outro: null, liked: [] });
 });
 
 test('profiles follow the Discord id: a new nickname keeps them, an old one gets nothing', () => {

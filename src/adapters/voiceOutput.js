@@ -22,8 +22,9 @@ import { PCM } from './spotifyConnect.js';
  * ffmpeg reads stdin (yt-dlp's download, or raw PCM from Spotify Connect), applies the
  * seek, and emits 48 kHz stereo PCM. The mixer applies the volume and lays soundboard
  * sounds on top; @discordjs/voice encodes Opus with opusscript (WebAssembly, no build step).
+ * With `clip` it makes an mp3 of that many seconds instead.
  */
-export function ffmpegArgs({ offset = 0, pcm = null } = {}) {
+export function ffmpegArgs({ offset = 0, pcm = null, clip = null } = {}) {
   const input = pcm
     ? ['-f', pcm.format, '-ar', String(pcm.rate), '-ac', String(pcm.channels)]
     : ['-ss', String(Math.max(0, Math.floor(offset)))];
@@ -32,7 +33,8 @@ export function ffmpegArgs({ offset = 0, pcm = null } = {}) {
     ...input,
     '-i', 'pipe:0',
     '-vn',
-    '-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1',
+    ...(clip ? ['-t', String(clip), '-f', 'mp3', '-b:a', '192k'] : ['-f', 's16le']),
+    '-ar', '48000', '-ac', '2', 'pipe:1',
   ];
 }
 
@@ -43,6 +45,7 @@ const BUFFER_BYTES = 10 * BYTES_PER_SECOND;
 const START_BYTES = BYTES_PER_SECOND / 2; // half a second ahead: rides out a slow start
 // Mixed audio still on its way to Discord: the encoder's small buffers (withSmallBuffers).
 const HEARD_AFTER_S = 0.14;
+const CLIP_TIMEOUT_MS = 20_000;
 const PRELOAD_MAX_SECONDS = 30 * 60;
 // Long enough for yt-dlp's three tries when YouTube refuses (about 3.5 s each).
 const START_TIMEOUT_MS = 30_000;
@@ -125,6 +128,7 @@ export class VoiceOutput {
   #volume = 100;
   #soundVolume = 100;
   #bitrate = 64_000;
+  #clipping = false; // one clip at a time
   #paused = false; // asked to pause since the last play()
   #pending = null; // AbortController of a play() still buffering
   #onEnd = () => {};
@@ -471,6 +475,26 @@ export class VoiceOutput {
   position(trackId) {
     if (this.#heard?.id !== trackId) return null;
     return this.#heard.offset + Math.max(0, this.#mixer.musicSeconds - HEARD_AFTER_S);
+  }
+
+  /** The last seconds of the queue song that plays, as an mp3: its download is still here. Null without one. */
+  async clip(seconds = 30) {
+    const at = this.#current && this.position(this.#current.id);
+    if (!at || at < 1 || this.#clipping) return null;
+    this.#clipping = true;
+    const start = Math.floor(Math.max(0, at - seconds));
+    const reader = quiet(this.#current.download.reader());
+    const ffmpeg = this.#ffmpeg({ offset: start, clip: at - start });
+    const tooLong = setTimeout(() => ffmpeg.kill('SIGKILL'), CLIP_TIMEOUT_MS);
+    try {
+      reader.pipe(ffmpeg.stdin);
+      return Buffer.concat(await quiet(ffmpeg.stdout).toArray());
+    } finally {
+      clearTimeout(tooLong);
+      reader.destroy();
+      ffmpeg.kill('SIGKILL');
+      this.#clipping = false;
+    }
   }
 
   stop() {

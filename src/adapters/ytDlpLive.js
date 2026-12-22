@@ -35,6 +35,12 @@ export function isYouTubePlaylist(input) {
   return url?.pathname === '/playlist' && url.searchParams.has('list');
 }
 
+/** The playlist a YouTube video was opened from (watch?v=…&list=…), else the link as it is. */
+export function playlistBehind(input) {
+  const list = youTubeUrl(input)?.searchParams.get('list');
+  return list && !list.startsWith('RD') ? `https://www.youtube.com/playlist?list=${encodeURIComponent(list)}` : input; // RD: a mix, made up on the spot
+}
+
 export const MAX_PLAYLIST_TRACKS = 100;
 // A playing track is kept in memory (for instant seeks), about 70 MB per hour of audio.
 // Two hours keeps the current plus the preloaded track well inside the 512 MB container.
@@ -175,22 +181,22 @@ export class YtDlpLive {
     return this.#track({ title, artist, duration, thumbnail, sourceUrl: targetFor(query) }, requestedBy, 'spotify_matched', 'best audio');
   }
 
-  /** A saved song (a favourite) as a track again: looked up only when it plays. */
+  /** A saved song (a favourite, or from a playlist) as a track again: looked up only when it plays. */
   savedTrack({ title, artist, duration, thumbnail, sourceUrl }, requestedBy) {
     const target = sourceUrl || targetFor(`${artist} ${title}`);
     return this.#track({ title, artist, duration, thumbnail, sourceUrl: target }, requestedBy, 'favorite', 'best audio');
   }
 
-  /** A YouTube playlist as tracks, without resolving each video up front. */
-  async #resolvePlaylist(url, requestedBy, origin) {
+  /** A YouTube playlist as tracks (with its `name`), without resolving each video up front. */
+  async #resolvePlaylist(url, requestedBy, origin, max) {
     // A flat listing (entries only, filtered below), so no per-video filter or download limit.
     const info = parseJson(
-      await this.#ytDlp(['--flat-playlist', '--playlist-end', String(MAX_PLAYLIST_TRACKS), '--dump-single-json', '--', targetFor(url)], { filter: false })
+      await this.#ytDlp(['--flat-playlist', '--playlist-end', String(max), '--dump-single-json', '--', targetFor(url)], { filter: false })
     );
     const tracks = songsIn(info).map((song) => this.#track(song, requestedBy, origin, 'best audio'));
     if (!tracks.length) throw new UserError('That playlist has no playable videos.');
     this.eventBus.log('yt-dlp', `Playlist "${info.title}": ${tracks.length} videos for ${requestedBy}.`, 'info');
-    return tracks;
+    return Object.assign(tracks, { name: info.title || 'YouTube playlist' });
   }
 
   /**
@@ -222,11 +228,11 @@ export class YtDlpLive {
     return songsIn(parseJson(await this.#ytDlp(args, { filter: false })));
   }
 
-  /** One track for a search or video link, or an array of tracks for a playlist link. */
-  async resolveQuery(query, requestedBy, origin = 'youtube') {
+  /** One track for a search or video link, or an array of tracks for a playlist link (`max` at most). */
+  async resolveQuery(query, requestedBy, origin = 'youtube', max = MAX_PLAYLIST_TRACKS) {
     const trimmed = String(query || '').trim();
     if (!trimmed) throw new UserError('Query or URL cannot be empty.');
-    if (isYouTubePlaylist(trimmed)) return this.#resolvePlaylist(trimmed, requestedBy, origin);
+    if (isYouTubePlaylist(trimmed)) return this.#resolvePlaylist(trimmed, requestedBy, origin, max);
 
     // One JSON line per video that passed the filter; --max-downloads 1 stops at the first.
     const firstLine = (await this.#ytDlp(['--dump-json', '--', targetFor(trimmed)])).split('\n').find((line) => line.trim());

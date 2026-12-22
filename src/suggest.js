@@ -1,4 +1,4 @@
-import { plain } from './core/titles.js';
+import { plain, songName } from './core/titles.js';
 
 /**
  * Suggestions while someone types a search, for the Web UI and /play in Discord: first
@@ -52,7 +52,7 @@ export class Suggestions {
     };
     const found = new Map(); // by name: each song once, also when its link was only kept in one place
     const add = (song, kind) => {
-      const name = `${song.artist}|${song.title}`.toLowerCase();
+      const name = songName(song);
       if (found.size < limit && song.title && !found.has(name) && matches(song)) found.set(name, { song, kind });
     };
     for (const t of [...(this.profiles?.favorites(person) ?? [])].reverse()) add(t, 'favorite');

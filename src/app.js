@@ -6,13 +6,18 @@ import { fileURLToPath } from 'node:url';
 
 import { EventBus } from './core/eventBus.js';
 import { AdminOnlyError, UserError } from './core/errors.js';
-import { AudioEngine, shuffled } from './core/audioEngine.js';
+import { AudioEngine, shuffled, veiled } from './core/audioEngine.js';
 import { YtDlpAdapter } from './adapters/ytDlpAdapter.js';
+import { playlistBehind } from './adapters/ytDlpLive.js';
 import { SpotifyAdapter } from './adapters/spotifyAdapter.js';
 import { COMMAND_HELP, DiscordAdapter } from './adapters/discordAdapter.js';
 import { createAuth } from './auth.js';
-import { keepState, loadState } from './store.js';
+import { Features } from './features.js';
+import { keepState, loadState, openHistory } from './store.js';
 import { coverOf, Diary } from './recap.js';
+import { statistics } from './stats.js';
+import { Notes } from './notes.js';
+import { MAX_SONGS, Playlists } from './playlists.js';
 import { MAX_UPLOAD_BYTES, SimSoundLibrary, SoundLibrary, Soundboard } from './sounds.js';
 import { Profiles, songKey } from './profiles.js';
 import { Lyrics, SimLyrics } from './lyrics.js';
@@ -75,6 +80,14 @@ function number(value, field) {
 function flag(value, field) {
   if (typeof value !== 'boolean') throw new UserError(`"${field}" must be true or false.`);
   return value;
+}
+
+function isTimeZone(value) {
+  try {
+    return Boolean(new Intl.DateTimeFormat('en', { timeZone: value }));
+  } catch {
+    return false;
+  }
 }
 
 const userName = (value, fallback) => text(value, 'user', { max: 40, fallback });
@@ -166,33 +179,62 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   const eventBus = new EventBus();
   const { ytDlp, spotify, output } = await createAdapters(config, eventBus);
   const engine = new AudioEngine({ eventBus, ytDlp, spotify, output, config });
-  const diary = new Diary({ eventBus });
-  eventBus.subscribe((event, state) => {
-    if (event === 'state') diary.observe(state);
-    if (event === 'tick') diary.heard(state);
+  const features = new Features({ eventBus });
+  const diary = new Diary({
+    eventBus,
+    features,
+    file: config.mode === 'production' ? openHistory(path.join(path.dirname(config.statePath), 'history.jsonl'), eventBus) : null,
+  });
+  eventBus.subscribe((event, payload) => {
+    if (event === 'state') diary.observe(payload);
+    if (event === 'tick') diary.heard(payload);
+    if (event === 'skipped') diary.skipped(payload);
+    if (event === 'pressed') diary.pressed(payload);
   });
   const library = config.mode === 'production' ? new SoundLibrary({ dir: config.soundsDir, eventBus }) : new SimSoundLibrary();
   const profiles = new Profiles({ eventBus });
+  const notes = new Notes({ eventBus });
+  const playlists = new Playlists({ eventBus });
   const lyrics = config.mode === 'production' ? new Lyrics({ enabled: config.lyrics, eventBus }) : new SimLyrics();
   const soundboard = new Soundboard({ library, output, engine, eventBus, profiles });
   eventBus.subscribe((event, payload) => {
     if (event === 'arrived') soundboard.playIntro(payload);
+    if (event === 'left' && features.on('outros')) soundboard.playIntro(payload, 'outro');
+  });
+  /** What there is to say about a song when it plays: how often it did before, who picked it first, and its note. */
+  const about = (track) => ({
+    ...(features.on('facts') && diary.about(track)),
+    ...(features.on('notes') && { note: notes.of(track) }),
   });
   // The simulation stays offline: only songs it knows.
   const suggestions = new Suggestions({ engine, diary, profiles, online: config.mode === 'production' && config.searchSuggestions });
   const search = new Search({ ytDlp });
-  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard, profiles, suggestions });
+  const discord = new DiscordAdapter({ engine, eventBus, diary, soundboard, profiles, suggestions, features, notes, playlists, about });
   const auth = createAuth(config);
   let store = null;
   if (config.mode === 'production') {
     const saved = loadState(config.statePath) ?? {};
-    diary.restore(saved.plays);
+    features.restore(saved.off);
+    // Up to 1.4 the songs were saved with the rest: from there they move to the history file.
+    diary.restore([...(saved.plays ?? []), ...diary.file.load()], { total: saved.total, moved: Boolean(saved.plays?.length) });
+    notes.restore(saved.notes);
+    playlists.restore(saved.playlists);
     profiles.restore(saved.profiles);
     soundboard.restore(saved.sounds);
     engine.restore(saved);
-    // The queue and settings, the diary, everyone's intro and favourites, and what goes with the sounds.
+    // The queue and settings, everyone's intro and favourites, the notes and playlists, and what goes with the sounds.
     store = keepState(
-      { persistent: () => ({ ...engine.persistent(), plays: diary.persistent(), profiles: profiles.persistent(), sounds: soundboard.persistent() }) },
+      {
+        persistent: () => ({
+          ...engine.persistent(),
+          off: features.persistent(),
+          total: diary.total,
+          notes: notes.persistent(),
+          playlists: playlists.persistent(),
+          profiles: profiles.persistent(),
+          sounds: soundboard.persistent(),
+        }),
+      },
       eventBus,
       config.statePath
     );
@@ -203,18 +245,20 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   /**
    * The engine's state as `viewer` may see it. A Spotify pairing link is for admins only:
    * whoever opens it logs their own account in. A voice channel that Discord hides from
-   * someone stays hidden here too, with who is in it.
+   * someone stays hidden here too, with who is in it. With the secret queue on, so does
+   * who picked a song.
    */
   const stateFor = (viewer, state, sees = auth.seesVoice(viewer)) => ({
-    ...state,
+    ...veiled(state, viewer),
     spotify: viewer.admin || !state.spotify?.pairing ? state.spotify : { ...state.spotify, pairing: null },
     voiceChannel: sees || !state.voiceChannel.connected ? state.voiceChannel : { connected: true, name: 'Private channel', listeners: [], avatars: [] },
   });
   // These go to every open Web UI, turned into text once for all who see the same. The other
   // events (who arrived, a session's recap) stay inside FleetSound.
-  const SHARED_EVENTS = new Set(['tick', 'levels', 'sounds', 'sound', 'listeners', 'notice', ...(config.mode === 'simulation' ? ['discord'] : [])]);
+  const SHARED_EVENTS = new Set(['tick', 'levels', 'sounds', 'sound', 'listeners', 'notice', 'playlists', ...(config.mode === 'simulation' ? ['discord'] : [])]);
   eventBus.subscribe((event, payload) => {
     if (!sseClients.size) return;
+    if (event === 'features') return sseClients.forEach(({ send, viewer }) => send('snapshot', snapshot(viewer))); // any part of the page may change
     const line = (data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     const same = new Map();
     const once = (key, data) => same.get(key) ?? same.set(key, line(data())).get(key);
@@ -222,7 +266,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       let message;
       if (event === 'state') {
         const sees = auth.seesVoice(viewer);
-        message = once(`${viewer.admin} ${sees}`, () => stateFor(viewer, payload, sees));
+        message = once(`${viewer.admin} ${sees} ${payload.secret ? `${viewer.id} ${viewer.name}` : ''}`, () => stateFor(viewer, payload, sees));
       } else if (event === 'profiles') message = line(ownProfiles(viewer)); // each their own
       else if (SHARED_EVENTS.has(event) || (event === 'log' && viewer.admin)) message = once('', () => payload);
       else continue;
@@ -235,7 +279,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
 
   // Seed two sample tracks in simulation mode so the UI is immediately alive.
   if (config.mode === 'simulation' && config.seedSamples !== false) {
-    diary.restore(samplePlays());
+    diary.restore(sampleHistory());
     soundboard.restore({ airhorn: { emoji: '📯', plays: 21 }, applause: { emoji: '👏', plays: 14 }, drumroll: { emoji: '🥁', plays: 9 }, 'sad trombone': { emoji: '🎺', plays: 17 }, wow: { emoji: '😮', plays: 5 } });
     await engine.enqueue('lofi chill beats', 'Alex', 'discord');
     await engine.enqueue('https://open.spotify.com/track/golden', 'Sam', 'discord');
@@ -256,10 +300,10 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     return viewer.id ? profiles.summary(person(viewer)) : {};
   };
 
-  /** The song a page names by its key: from the queue, someone's favourites, the diary, or what was searched. */
+  /** The song a page names by its key: from the queue, someone's favourites, a playlist, the diary, or what was searched. */
   const songBy = async (key, who) => {
     const wanted = text(key, 'key', { max: 1000 });
-    const known = [engine.currentTrack, ...engine.queue, ...engine.history, ...(who ? profiles.favorites(who) : []), ...[...diary.plays].reverse()];
+    const known = [engine.currentTrack, ...engine.queue, ...engine.history, ...(who ? profiles.favorites(who) : []), ...playlists.all().flatMap((l) => l.songs), ...[...diary.plays].reverse()];
     const song = known.find((t) => t && songKey(t).trim() === wanted) ?? (await search.find(wanted));
     if (!song) throw new UserError('FleetSound no longer knows that song. Search it again.');
     return { ...song, thumbnail: coverOf(song) };
@@ -268,6 +312,9 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   const asRow = ({ title, artist, duration, ...song }) => ({ key: songKey({ title, artist, ...song }), title, artist, duration, thumbnail: coverOf(song) });
   // Whose favourites count: nobody's in production without a Discord sign-in.
   const personOrNobody = (viewer, user) => (config.mode === 'production' && !viewer.id ? null : person(viewer, user));
+
+  // Whose a playlist is, or whoever wants to change it.
+  const maker = (viewer, user) => ({ id: viewer.id, name: actor(viewer, user, 'You (Web UI)'), admin: viewer.admin });
 
   // Settings, volumes, stopping, the whole queue, Spotify and removing sounds: only for
   // admins (ADMIN_ROLE; everyone when unset).
@@ -295,6 +342,10 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     return { ...res, undo: token };
   };
 
+  const need = (name) => {
+    if (!features.on(name)) throw new UserError('That is turned off here.');
+  };
+
   const snapshot = (viewer) => ({
     version: VERSION,
     viewer,
@@ -303,7 +354,8 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     profiles: ownProfiles(viewer),
     engine: stateFor(viewer, engine.getState()),
     discordMessages: config.mode === 'simulation' ? discord.getMessages() : [], // only the simulation shows them
-    commands: COMMAND_HELP,
+    commands: COMMAND_HELP.filter(([command]) => features.allows(command.split(' ')[0])),
+    features: features.list(),
     logs: viewer.admin ? eventBus.logs : [],
   });
 
@@ -318,6 +370,13 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     'POST /api/queue/song': async ({ key, next, user }, viewer) => {
       const song = await songBy(key, personOrNobody(viewer, user));
       return engine.enqueueSaved([song], actor(viewer, user, 'You (Web UI)'), viewer.id, { next: next === undefined ? false : flag(next, 'next') });
+    },
+
+    // Right away: a song that waits by its id, any other by its key. The rest of the queue stays as it is.
+    'POST /api/queue/play': async ({ id, key, user }, viewer) => {
+      const song = id === undefined ? await songBy(key, personOrNobody(viewer, user)) : text(id, 'id');
+      const { ok, reason, currentTrack } = engine.playNow(song, actor(viewer, user, 'You (Web UI)'), viewer.id);
+      return { ok, reason, title: currentTrack?.title };
     },
 
     // Everything that played from one moment to another, each song once and without what was skipped.
@@ -353,7 +412,10 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       if (action === 'stop' || action === 'volume') requireAdmin(viewer);
       switch (oneOf(action, 'action', ['toggle', 'next', 'prev', 'stop', 'shuffle', 'loop', 'volume', 'seek'])) {
         case 'toggle': return engine.togglePause(who);
-        case 'next': return engine.skip(who);
+        case 'next': {
+          const { ok, reason } = engine.skip(who, viewer.id);
+          return { ok, reason };
+        }
         case 'prev': return engine.previous(who);
         case 'stop': return engine.stop(who);
         case 'shuffle': return engine.shuffleQueue(who);
@@ -372,7 +434,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       }
     }),
 
-    'POST /api/sounds/play': ({ name }, viewer) => soundboard.play(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI')),
+    'POST /api/sounds/play': ({ name }, viewer) => soundboard.play(text(name, 'name', { max: 40 }), actor(viewer, undefined, 'Web UI'), viewer.id),
 
     'POST /api/sounds/stop': (_body, viewer) => soundboard.stop(actor(viewer, undefined, 'Web UI')),
 
@@ -386,6 +448,11 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
     // Intros and favourites belong to a person: a Discord sign-in (or, in the simulation, who you send as).
     'POST /api/profile/intro': ({ sound, user }, viewer) =>
       soundboard.setIntro(sound === null ? null : text(sound, 'sound', { max: 40 }), person(viewer, user)),
+
+    'POST /api/profile/outro': ({ sound, user }, viewer) => {
+      need('outros');
+      return soundboard.setIntro(sound === null ? null : text(sound, 'sound', { max: 40 }), person(viewer, user), 'outro');
+    },
 
     // The song that plays, or any other by its key.
     'POST /api/profile/like': async ({ key, user }, viewer) => {
@@ -410,11 +477,73 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
       return engine.enqueueSaved(saved, who.name ?? who, viewer.id);
     },
 
+    // Without an id a new playlist, from a name or a link to one; else more songs for that one.
+    'POST /api/playlists/add': async ({ id, query, user }, viewer) => {
+      need('playlists');
+      const who = maker(viewer, user);
+      const asked = text(query, 'query', { max: 500 });
+      if (id === undefined && !/^(https?:\/\/|spotify:)/i.test(asked)) return playlists.create(asked, [], who);
+      if (id !== undefined) playlists.add(text(id, 'id'), [], who); // refused before the lookup, which takes a while
+      const { tracks, name } = await engine.lookUp(id === undefined ? playlistBehind(asked) : asked, who.name, { max: MAX_SONGS });
+      if (id !== undefined) return playlists.add(id, tracks, who);
+      if (!name) throw new UserError('That link is one song. Type a name to make a playlist, and add it there.');
+      return playlists.create(name, tracks, who);
+    },
+
+    // The song that plays, or any other by its key.
+    'POST /api/playlists/song': async ({ id, key, user }, viewer) => {
+      need('playlists');
+      const song = key === undefined ? engine.currentTrack : await songBy(key, personOrNobody(viewer, user));
+      if (!song) throw new UserError('Nothing is playing to add.');
+      return { ...playlists.add(text(id, 'id'), [song], maker(viewer, user)), title: song.title };
+    },
+
+    'POST /api/playlists/play': ({ id, shuffle, user }, viewer) => {
+      need('playlists');
+      const { name, songs } = playlists.get(text(id, 'id'));
+      if (!songs.length) throw new UserError(`"${name}" has no songs yet.`);
+      const picked = (flag(shuffle ?? false, 'shuffle') ? shuffled(songs) : songs).slice(0, 100);
+      return { ...engine.enqueueSaved(picked, actor(viewer, user, 'You (Web UI)'), viewer.id), of: songs.length };
+    },
+
+    'POST /api/playlists/rename': ({ id, name, user }, viewer) => {
+      need('playlists');
+      return playlists.rename(text(id, 'id'), text(name, 'name', { max: 200 }), maker(viewer, user));
+    },
+
+    // One song by its key, or without one the whole playlist.
+    'POST /api/playlists/remove': ({ id, key, user }, viewer) => {
+      need('playlists');
+      const who = maker(viewer, user);
+      const { putBack, ...res } = key === undefined ? playlists.remove(text(id, 'id'), who) : playlists.removeSong(text(id, 'id'), text(key, 'key', { max: 1000 }), who);
+      return undoable({ ok: true, ...res, cleared: [putBack] }, () => putBack());
+    },
+
     'POST /api/settings/policy': adminOnly(({ policy }) => engine.setHandoverPolicy(policy)),
 
     'POST /api/settings/fair': ({ on }, viewer) => engine.setFairQueue(flag(on, 'on'), actor(viewer, undefined, 'Web UI')),
 
     'POST /api/settings/autoplay': ({ on }, viewer) => engine.setAutoplay(flag(on, 'on'), actor(viewer, undefined, 'Web UI')),
+
+    'POST /api/settings/secret': ({ on }, viewer) => {
+      need('secret');
+      return engine.setSecret(flag(on, 'on'), actor(viewer, undefined, 'Web UI'));
+    },
+
+    'POST /api/settings/feature': adminOnly(({ name, on }, viewer) => {
+      const who = actor(viewer, undefined, 'Web UI');
+      const res = features.set(name, flag(on, 'on'), who);
+      if (engine.secret && !features.on('secret')) engine.setSecret(false, who);
+      return res;
+    }),
+
+    // Every song, sound and name that was kept. This one can't be taken back.
+    'POST /api/history/erase': adminOnly((_body, viewer) => {
+      diary.erase();
+      eventBus.log('engine', `The history was erased (${actor(viewer, undefined, 'Web UI')}).`, 'warn');
+      eventBus.emit('features'); // so every page draws itself anew
+      return { ok: true };
+    }),
 
     'POST /api/settings/cookies': simOnly(({ status, note }) => {
       const updated = ytDlp.setCookieStatus(status, note === undefined ? '' : text(note, 'note'));
@@ -569,9 +698,44 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
         });
       }
 
+      // The numbers of a month or a year: its first and last moment, where whoever asks is.
+      if (req.method === 'GET' && pathname === '/api/stats') {
+        need('stats');
+        const [from, to] = ['from', 'to'].map((field) => number(Number(url.searchParams.get(field) ?? NaN), field));
+        const timeZone = url.searchParams.get('zone') ?? 'UTC';
+        if (!isTimeZone(timeZone)) throw new UserError('"zone" must be a time zone.');
+        const emoji = new Map(soundboard.board().map((s) => [s.name, s.emoji]));
+        const stats = statistics(diary, { from, to, timeZone, emojiOf: (sound) => emoji.get(sound) ?? null });
+        const topSongs = stats.topSongs.map((song) => ({ key: songKey(song), ...song }));
+        return sendJson(res, 200, { ok: true, since: diary.plays[0]?.at ?? null, ...stats, topSongs });
+      }
+
+      // The last half minute of the song that plays, to make a sound of.
+      if (req.method === 'GET' && pathname === '/api/clip') {
+        need('clips');
+        const clip = await output?.clip?.();
+        if (!clip?.length) throw new UserError('There is nothing to clip: a song from the queue has to play. Try again in a moment.');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'audio/mpeg', 'Content-Length': clip.length, 'Cache-Control': 'private, no-store' });
+        return res.end(clip);
+      }
+
       if (req.method === 'GET' && pathname === '/api/favorites') {
         const saved = profiles.favorites(person(viewer, url.searchParams.get('user') ?? undefined)).reverse(); // newest first
         return sendJson(res, 200, { ok: true, items: saved.map(asRow) });
+      }
+
+      // Every playlist, or the songs of the one with this id.
+      if (req.method === 'GET' && pathname === '/api/playlists') {
+        need('playlists');
+        const who = maker(viewer, url.searchParams.get('user') ?? undefined);
+        const summary = (l) => ({
+          id: l.id, name: l.name, by: l.by, mine: playlists.mayChange(l, who),
+          songs: l.songs.length, seconds: l.songs.reduce((sum, s) => sum + (s.duration || 0), 0), thumbnail: l.songs[0] && coverOf(l.songs[0]),
+        });
+        const id = url.searchParams.get('id');
+        if (!id) return sendJson(res, 200, { ok: true, playlists: playlists.all().map(summary) });
+        const list = playlists.get(id);
+        return sendJson(res, 200, { ok: true, ...summary(list), items: list.songs.map(asRow) });
       }
 
       if (req.method === 'GET' && pathname === '/api/lyrics') {
@@ -622,18 +786,31 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   return { server, engine, eventBus, discord, diary, soundboard, output, auth, close };
 }
 
-/** A few fictional days of listening, so /recap has something to show in the simulation. */
-function samplePlays() {
+/** Some fictional weeks of listening, so the history, /recap and the statistics have something to show in the simulation. */
+function sampleHistory() {
   const songs = [
-    ['Golden Hour', 'Neon Harbor', 2, 337, 'Sam'], ['Rain on the Window', 'Paper Lanterns', 1, 215, 'Alex'],
-    ['Midnight Overpass', 'Velvet Circuit', 3, 258, 'Sam'], ['Pines at Dawn', 'Quiet Fields', 4, 215, 'Robin'],
-    ['Golden Hour', 'Neon Harbor', 2, 337, 'Alex'], ['The Lantern Tavern', 'Bardcore Collective', 5, 284, 'Robin'],
-    ['Paper Planes in July', 'Coastline', 6, 251, 'Sam'], ['Midnight Overpass', 'Velvet Circuit', 3, 258, 'Alex'],
-    ['Golden Hour', 'Neon Harbor', 2, 337, 'Sam'], ['Rain on the Window', 'Paper Lanterns', 1, 215, 'Sam'],
+    ['Golden Hour', 'Neon Harbor', 2, 337], ['Rain on the Window', 'Paper Lanterns', 1, 215], ['Midnight Overpass', 'Velvet Circuit', 3, 258],
+    ['Pines at Dawn', 'Quiet Fields', 4, 215], ['The Lantern Tavern', 'Bardcore Collective', 5, 284], ['Paper Planes in July', 'Coastline', 6, 251],
   ];
-  // Six of them two days ago, the rest in the last half hour.
-  const at = (i) => Date.now() - (i < 6 ? 48 * 60 : 0) * 60_000 - (songs.length - i) * 5 * 60_000;
-  return songs.map(([title, artist, cover, duration, by], i) => ({
-    title, artist, by, thumbnail: `/covers/${cover}.svg`, duration, at: at(i), played: i === 5 ? 14 : duration, skipped: i === 5,
-  }));
+  const people = ['Sam', 'Alex', 'Robin', 'You (Admin)'];
+  const HOUR = 3600_000;
+  let seed = 7;
+  const pick = (list) => list[(seed = (seed * 16807) % 2147483647) % list.length]; // the same "random" history every time
+  const history = [];
+  const play = (at, by) => {
+    const [title, artist, cover, duration] = pick([...songs, songs[0], songs[2]]);
+    const skipped = pick([1, 2, 3, 4, 5, 6]) === 1;
+    history.push({
+      title, artist, by, thumbnail: `/covers/${cover}.svg`, duration, at, played: skipped ? pick([14, 31, 52]) : duration, skipped,
+      ...(skipped && { skippedBy: pick(people.filter((p) => p !== by)) }),
+    });
+  };
+  for (let day = 45; day > 0; day -= pick([1, 2, 2, 3])) {
+    const evening = new Date().setHours(pick([20, 21, 21, 22]), 0, 0, 0) - day * 24 * HOUR;
+    const count = pick([5, 9, 16, 24]);
+    for (let i = 0; i < count; i += 1) play(evening + i * 5 * 60_000, pick([...people, 'Sam', 'Autoplay']));
+    for (const sound of ['airhorn', 'wow', 'airhorn', 'sad trombone']) history.push({ sound, by: pick(people), at: evening + pick([1, 2, 3]) * 60_000 });
+  }
+  for (let i = 4; i > 0; i -= 1) play(Date.now() - (i * 5 + 1) * 60_000, pick(people));
+  return history;
 }

@@ -107,16 +107,16 @@
     <div class="grid">
       <div class="card"><h3>Plays what people paste</h3><p>YouTube searches, videos and playlists. Spotify tracks, albums and playlists, without anyone's Spotify account.</p></div>
       <div class="card"><h3>Comes when you click</h3><p>In a voice channel, but the music isn't? One click in the web remote brings FleetSound to you.</p></div>
-      <div class="card"><h3>The party doesn't stop</h3><p>When the queue runs out, autoplay keeps going with related songs, never one played lately.</p></div>
-      <div class="card"><h3>Everyone gets a turn</h3><p>Take turns plays everyone's first song before anyone's second, so one playlist can't take over the night.</p></div>
+      <div class="card"><h3>The party doesn't stop</h3><p>When the queue runs out, autoplay keeps going with related songs. Take turns plays everyone's first song before anyone's second.</p></div>
       <div class="card"><h3>Listen along anywhere</h3><p>Not in voice? Hear the same music in your browser, with the song on your lock screen.</p></div>
       <div class="card"><h3>Play last night again</h3><p>Every evening is kept for a year, to queue again in one click. Heart a song to keep it close, and get a recap when the night ends.</p></div>
-      <div class="card"><h3>No gaps, instant skips</h3><p>The next song is always preloaded, and a skip or seek is heard at once.</p></div>
+      <div class="card"><h3>Bring your playlists</h3><p>Paste the link of a Spotify or YouTube playlist to keep it here, or make your own. Everyone can play them.</p></div>
+      <div class="card"><h3>Guess who</h3><p>The secret queue hides who picked a song until it is over. And the statistics show who picks the most, and who skips whom.</p></div>
       <div class="card"><h3>Undo</h3><p>Removed a song, or cleared the whole queue by accident? One click puts it back.</p></div>
       <div class="card"><h3>Stays up</h3><p>When Discord's voice server or your network drops out, FleetSound comes back by itself and the song goes on.</p></div>
-      <div class="card"><h3>The best sound Discord allows</h3><p>Opus at exactly your voice channel's bitrate.</p></div>
+      <div class="card"><h3>The best sound Discord allows</h3><p>Opus at exactly your voice channel's bitrate, without gaps: the next song is always ready, and a skip is heard at once.</p></div>
       <div class="card"><h3>Respects your channels</h3><p>A voice channel someone can't see in Discord stays hidden from them in the web remote too.</p></div>
-      <div class="card"><h3>Small and private</h3><p>One container, about 100 MB of memory. No accounts, no tracking, no database.</p></div>
+      <div class="card"><h3>Small and private</h3><p>One container, about 100 MB of memory, no database. What it keeps stays with you, and an admin can turn each part of it off.</p></div>
     </div>
   </section>
 
@@ -143,7 +143,7 @@
         <div class="eyebrow">Soundboard</div>
         <h2>Make an entrance.</h2>
         <p>Drop in a clip, keep the part you like, give it an emoji, and fire it over the music, from the browser or Discord. Every clip is evened out in loudness.</p>
-        <p>Pick one as your intro, and the whole channel hears you arrive.</p>
+        <p>Pick one as your intro, and the whole channel hears you arrive. Pick another for when you leave.</p>
       </div>
       <img class="shot" src="assets/sounds.webp" alt="The soundboard in the web remote: coloured pads with an emoji, the most used first" width="1600" height="1200" loading="lazy">
     </div>
@@ -151,7 +151,7 @@
       <div>
         <div class="eyebrow">Discord</div>
         <h2>Lives in your server.</h2>
-        <p>Twenty-five slash commands, from <code>/play</code> to <code>/intro</code>, and one silent now-playing panel with buttons. Mistakes are shown only to whoever made them.</p>
+        <p>Twenty-nine slash commands, from <code>/play</code> to <code>/intro</code>, and one silent now-playing panel with buttons. Mistakes are shown only to whoever made them.</p>
       </div>
       <img class="shot" src="assets/discord.webp" alt="The now-playing panel in a Discord channel, with buttons" width="1600" height="1200" loading="lazy">
     </div>
@@ -191,6 +191,7 @@ docker compose up -d</pre>
       <details><summary>Can it play in several servers?</summary><p>One bot plays in one server, on purpose. Run a second container with another bot token for another server.</p></details>
       <details><summary>Can my friends use the web remote from outside my network?</summary><p>Yes, without opening ports: put it behind Cloudflare Tunnel or Tailscale Funnel and turn on Discord sign-in, so only members of your server get in.</p></details>
       <details><summary>Where do the lyrics come from?</summary><p>From <a href="https://lrclib.net">LRCLIB</a>, a free and open lyrics database. Only the playing song's artist, title and length are sent, and only when someone opens the lyrics. <code>LYRICS=off</code> turns it off.</p></details>
+      <details><summary>Who made this?</summary><p>Someone who isn't a programmer, with AI. I wanted to listen to music with my friends, and the bots I found didn't do quite what I wanted. AI (mostly Claude) wrote the code. There are tests and I use it with my own friends, but no professional developer has reviewed it. All of it is <a href="https://github.com/VR0EM/fleetsound">on GitHub</a>, so have a look, and tell me when something is off.</p></details>
       <details><summary>Is this allowed?</summary><p>Streaming YouTube with yt-dlp and running an unofficial Spotify client are against the terms of service of YouTube and Spotify. FleetSound is meant for a private server among friends; you are responsible for how you use it.</p></details>
     </div>
   </section>

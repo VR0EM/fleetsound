@@ -15,3 +15,6 @@ export function cleanTrack({ title = '', artist = '' }) {
 
 /** Lowercase letters and digits only: "Golden Brown (Lyrics)!" → "golden brown lyrics". */
 export const plain = (text = '') => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** A song by its name: the same one whatever link it came from. */
+export const songName = (t) => `${t.artist}|${t.title}`.toLowerCase();

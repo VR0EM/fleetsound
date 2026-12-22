@@ -48,13 +48,18 @@ It is one small container: Node, `ffmpeg` and `yt-dlp`, no browser, no desktop, 
 - **Made for your phone too.** It works like an app, with the pages at the bottom and a small player in reach on each of them; put it on your home screen if you like.
 - **Listen along from anywhere.** Not in voice, at work, on your phone? Tap the headphones in the web remote and hear the same music in the browser, with the song on your lock screen. Behind the same Discord sign-in.
 - **A soundboard for your friends.** Drop an audio clip on the web remote, keep the part you like, give it an emoji, and everyone can fire it over the music, from the browser, with `/sound` or with a grid of buttons in Discord. Every clip is evened out in loudness, so nobody blows out the channel, and the soundboard has its own volume.
-- **Your own entrance.** Pick a sound as your intro, and it plays when you join the voice channel.
+- **Your own entrance, and exit.** Pick a sound that plays when you join the voice channel, and one for when you leave. Heard something good? *Clip song* makes a sound out of the last half minute of the music.
 - **The party doesn't stop.** Autoplay keeps going with related songs when the queue runs out; *take turns* plays everyone's first song before anyone's second, so one playlist can't take over the night.
 - **Lyrics that follow along.** The line being sung lights up in the web remote; tap a line to jump there.
-- **Search and choose.** The web remote shows what YouTube finds, with covers and lengths, and the songs you played before on top. Add one, or play it next. While you type, there and with `/play`, your favourites and recent songs are suggested first.
+- **Search and choose.** The web remote shows what YouTube finds, with covers and lengths, and the songs you played before on top. Add one, play it next, or click its cover to hear it right away: the rest of the queue stays as it is. While you type, there and with `/play`, your favourites and recent songs are suggested first.
 - **Favourites.** Heart a song (or `/like` it), and `/favorites` queues yours, shuffled. The web remote lists them, to queue or remove one by one.
+- **Playlists.** Make your own, or paste the link of a Spotify or YouTube playlist to bring it over. Everyone can play them, from the web remote or with `/playlist`.
 - **Play last night again.** *Played* lists what played, evening by evening, for a year. Queue a whole evening again, without the songs that were skipped.
-- **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week.
+- **A recap of every session.** When FleetSound leaves, it posts the set: how many songs, the top DJ, what was on repeat, what got skipped the quickest. `/recap` sums up the week, the month or the year.
+- **Statistics.** What played most in a month or a year, who picks, who skips whom, and when there is music.
+- **Songs with a memory.** Discord shows how often a song played before and who picked it first, and the note you left on it with `/note`.
+- **Guess who.** The secret queue hides who picked a song until it is over.
+- **You decide what it keeps.** Everything stays on your own machine. Admins can turn off the history, the statistics and each of the extras, and erase what was kept; everyone can see in *Settings* what that is.
 - **Stays up.** When Discord's voice server or your network drops out, FleetSound comes back by itself and the song goes on. The queue, volume and settings survive restarts and updates.
 - **Respects your channels.** A voice channel someone can't see in Discord stays hidden from them in the web remote too.
 - **Polite in chat.** One silent now-playing panel; mistakes are shown only to whoever made them.
@@ -177,10 +182,13 @@ FleetSound encodes at exactly the voice channel's bitrate. Raise it under *Edit 
 | `/stop` | Stop playback; the queue stays |
 | `/join` · `/leave` | Bring FleetSound to your channel, also from another one with the song playing on, or send it away |
 | `/sound <name>` · `/soundboard` | Play a sound over the music, or post a grid of sound buttons |
-| `/intro [sound · off]` | The sound that plays when you join voice |
+| `/intro [sound · off]` · `/outro [sound · off]` | The sound that plays when you join voice, or leave it |
 | `/like` · `/favorites` | Save the song that plays, or queue your favourites, shuffled |
+| `/playlist <name>` | Queue a playlist from the web remote |
 | `/autoplay` · `/turns` | Keep playing related songs when the queue runs out; take turns between people (on/off) |
-| `/recap` | The last seven days: songs, top DJ, on repeat, skips |
+| `/secret` | Hide who picked a song until it is over (on/off) |
+| `/note [text]` | Leave a line on the song that plays; without text it goes |
+| `/recap [week · month · year]` | Songs, top DJ, on repeat, skips |
 | `/help` | List the commands |
 
 The now-playing panel has buttons for previous, play/pause, skip, shuffle and repeat. FleetSound leaves on its own once its channel has been empty for `AUTO_DISCONNECT_SECONDS`; after a session of three songs or more it posts the set, silently, where it was used.
@@ -202,7 +210,7 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 | `HANDOVER_POLICY` | `queue_priority` | When the queue and Spotify collide: `queue_priority`, `spotify_priority` or `strict_lock` |
 | `AUTO_DISCONNECT_SECONDS` | `300` | Seconds before leaving an empty voice channel (5–3600) |
 | `DEFAULT_VOLUME` | `75` | Volume on first start (0–100); after that the last volume is kept |
-| `STATE_PATH` | `/data/fleetsound.json` | Where the queue, settings, recaps, intros and favourites are saved |
+| `STATE_PATH` | `/data/fleetsound.json` | Where the queue, settings, intros, favourites, playlists and notes are saved; what played goes in `history.jsonl` next to it |
 | `SOUNDS_DIR` | `/data/sounds` | Where the soundboard's sounds are kept |
 | `SEARCH_SUGGESTIONS` | `on` | `off` stops asking YouTube's suggestion service while people type a search (the typed text is sent there); favourites and recent songs are still suggested |
 | `LYRICS` | `on` | `off` stops looking up lyrics on [LRCLIB](https://lrclib.net) (only the playing song's artist, title and length are sent, when someone opens the lyrics) |
@@ -222,6 +230,8 @@ All settings are environment variables, in `.env` next to `docker-compose.yml`. 
 **Songs won't play?** YouTube sometimes refuses a server for a while. After three refused songs in a row FleetSound stops and keeps the queue; try *play* again later, or give it a `cookies.txt` (see *Better sound*). The log in *Settings* says what YouTube answered.
 
 **Is this allowed?** Streaming YouTube with `yt-dlp` and running an unofficial Spotify client are against the terms of service of YouTube and Spotify, and public music bots built this way have been shut down. FleetSound is meant for a private server among friends; you are responsible for how you use it.
+
+**Who made this?** Someone who isn't a programmer, with AI. I wanted to listen to music with my friends, and the bots I found didn't do quite what I wanted, so I described what I was after and let AI (mostly Claude) write the code. There are tests and I use it with my own friends, but no professional developer has reviewed it. Keep that in mind before you put it on the open internet, and please [open an issue](https://github.com/VR0EM/fleetsound/issues) when something is off.
 
 ## Development
 

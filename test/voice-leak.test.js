@@ -53,3 +53,25 @@ it('a sound that is cut off near its end lets go of its ffmpeg, its pipe include
   await sleep(400);
   assert.ok(pipes() <= before, `${pipes()} pipes open after 6 sounds, ${before} before them`);
 });
+
+it('a clip is the last half minute of the song, out of what is downloaded already', async (t) => {
+  // An "ffmpeg" that says what it was asked when it makes an mp3, and otherwise always has audio.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-'));
+  const ffmpegPath = path.join(dir, 'ffmpeg');
+  fs.writeFileSync(ffmpegPath, '#!/bin/sh\ncase "$*" in *mp3*) echo "$@";; *) exec cat /dev/zero;; esac\n', { mode: 0o755 });
+  let downloads = 0;
+  const ytDlp = { stream: () => ({ n: (downloads += 1), stdout: new PassThrough(), kill() {} }) };
+  const output = new VoiceOutput({ ytDlp, eventBus: new EventBus(), ffmpegPath });
+  t.after(() => finish(output, dir));
+  assert.equal(await output.clip(), null, 'nothing plays');
+  const voiceAdapterCreator = () => ({ sendPayload: () => true, destroy() {} });
+  output.connect({ id: '1', name: 'lounge', guild: { id: 'clip', voiceAdapterCreator } }).catch(() => {});
+  await output.play({ id: 'a' });
+  output.position = () => 95.4; // heard so far
+  const [clip, second] = await Promise.all([output.clip(), output.clip()]);
+  assert.match(String(clip), /-ss 65 .*-t 30\.\d+ -f mp3/);
+  assert.equal(second, null, 'one at a time');
+  output.position = () => 12;
+  assert.match(String(await output.clip()), /-ss 0 .*-t 12 /);
+  assert.equal(downloads, 1);
+});

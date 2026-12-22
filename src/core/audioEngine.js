@@ -1,5 +1,5 @@
 import { AdminOnlyError, UserError } from './errors.js';
-import { cleanTrack, plain } from './titles.js';
+import { cleanTrack, plain, songName } from './titles.js';
 
 export const HANDOVER_POLICIES = ['queue_priority', 'spotify_priority', 'strict_lock'];
 export const LOOP_MODES = ['off', 'track', 'queue'];
@@ -31,6 +31,20 @@ export function fairIndex(queue, requestedBy, current = null) {
   return index === -1 ? queue.length : index;
 }
 
+/**
+ * The state as `viewer` ({ id, name }) may see it. With the secret queue on, nobody sees who
+ * picked the songs that are not over yet, but for their own; what played shows it again.
+ */
+export function veiled(state, viewer = {}) {
+  if (!state.secret) return state;
+  const veil = (t) => {
+    const own = t?.requesterId ? t.requesterId === viewer.id : t?.requestedBy === viewer.name;
+    if (!t || own || t.requestedBy === AUTOPLAY || t.origin === 'spotify_connect') return t;
+    return { ...t, requestedBy: 'Secret', requesterId: null, secret: true };
+  };
+  return { ...state, currentTrack: veil(state.currentTrack), queue: state.queue.map(veil) };
+}
+
 /** A shuffled copy (Fisher-Yates: every order equally likely). */
 export function shuffled(list) {
   const copy = [...list];
@@ -42,7 +56,7 @@ export function shuffled(list) {
 }
 
 /** The same song, however it was found: by link, or by its name. */
-const songKeys = (t) => [t.sourceUrl, `${t.artist}|${t.title}`.toLowerCase()].filter(Boolean);
+const songKeys = (t) => [t.sourceUrl, songName(t)].filter(Boolean);
 
 /**
  * Where audio goes. The simulation uses this silent stand-in; production passes a
@@ -77,7 +91,7 @@ export class AudioEngine {
   #offered = []; // autoplay's own picks lately, also those someone removed or YouTube refused
   #ranOut = null; // the play token when the queue ran out with autoplay on: it may go on by itself
   #refused = []; // the songs that would not play, since the last one that did
-  #known = null; // who was in the voice channel at the last count; null right after joining
+  #known = null; // who was in the voice channel at the last count ({ id, name }); null right after joining
   #spotifyQuietUntil = 0;
 
   constructor({ eventBus, ytDlp, spotify, output = SILENT_OUTPUT, config = {} }) {
@@ -96,12 +110,13 @@ export class AudioEngine {
     this.loopMode = 'off';
     this.fairQueue = false; // take turns: everyone's first song before anyone's second
     this.autoplay = false; // when the queue runs out, keep going with related songs
+    this.secret = false; // who picked a song stays hidden until it is over (see veiled)
 
     // The simulation starts in a pretend channel; a live bot starts outside any channel.
     this.voiceChannel = output.live
       ? { connected: false, name: null, listeners: [] }
       : { connected: true, name: '#music-lounge', listeners: ['You (Admin)', 'Alex', 'Sam'] };
-    if (this.voiceChannel.connected) this.#known = this.voiceChannel.listeners;
+    if (this.voiceChannel.connected) this.#known = this.voiceChannel.listeners.map((name) => ({ id: name, name }));
 
     output.onEnd(() => {
       if (this.activeSource !== 'QUEUE' || !this.currentTrack) return;
@@ -149,6 +164,7 @@ export class AudioEngine {
       loopMode: this.loopMode,
       fairQueue: this.fairQueue,
       autoplay: this.autoplay,
+      secret: this.secret,
       voiceChannel: this.voiceChannel,
       autoDisconnectCountdown: this.autoDisconnectCountdown,
       currentTrack: this.currentTrack,
@@ -164,12 +180,12 @@ export class AudioEngine {
   /** What survives a restart: the settings, what played lately, and the queue with an interrupted song first. */
   persistent() {
     const queue = this.activeSource === 'QUEUE' && this.currentTrack ? [this.currentTrack, ...this.queue] : this.queue;
-    const { volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay } = this;
-    return structuredClone({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, queue, history: this.history.slice(-LATELY) });
+    const { volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, secret } = this;
+    return structuredClone({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, secret, queue, history: this.history.slice(-LATELY) });
   }
 
   /** Takes back what persistent() gave, skipping anything that doesn't look right. */
-  restore({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, queue, history } = {}) {
+  restore({ volume, soundVolume, loopMode, handoverPolicy, fairQueue, autoplay, secret, queue, history } = {}) {
     const songs = (list) => list.filter((t) => typeof t?.id === 'string' && typeof t.title === 'string');
     if (Number.isFinite(soundVolume)) {
       this.soundVolume = Math.max(0, Math.min(200, soundVolume));
@@ -177,6 +193,7 @@ export class AudioEngine {
     }
     if (typeof fairQueue === 'boolean') this.fairQueue = fairQueue;
     if (typeof autoplay === 'boolean') this.autoplay = autoplay;
+    if (typeof secret === 'boolean') this.secret = secret;
     if (Number.isFinite(volume)) this.volume = Math.max(0, Math.min(100, volume));
     if (LOOP_MODES.includes(loopMode)) this.loopMode = loopMode;
     if (HANDOVER_POLICIES.includes(handoverPolicy)) this.handoverPolicy = handoverPolicy;
@@ -259,15 +276,17 @@ export class AudioEngine {
 
   /**
    * Who is in the voice channel now (names, their Discord ids, or the names again in the simulation, and avatars); newcomers
-   * are announced as 'arrived' { id, name }, for intros.
+   * are announced as 'arrived' { id, name }, for intros, and who went as 'left', for outros.
    */
   setVoiceListeners(listeners, ids = listeners, avatars = []) {
     const known = this.#known;
-    this.#known = this.voiceChannel.connected ? ids : null;
+    const people = ids.map((id, i) => ({ id, name: listeners[i] }));
+    this.#known = this.voiceChannel.connected ? people : null;
     if (known) {
-      ids.forEach((id, i) => {
-        if (!known.includes(id)) this.eventBus.emit('arrived', { id, name: listeners[i] });
-      });
+      const others = (list) => ({ id }) => !list.some((p) => p.id === id);
+      for (const person of people.filter(others(known))) this.eventBus.emit('arrived', person);
+      // Nobody would hear the last one's.
+      if (people.length) for (const person of known.filter(others(people))) this.eventBus.emit('left', person);
     }
     this.voiceChannel.listeners = listeners;
     this.voiceChannel.avatars = avatars; // their pictures (https), in the same order
@@ -290,43 +309,69 @@ export class AudioEngine {
     if (typeof input !== 'string' || !input.trim()) {
       throw new UserError('Query or URL cannot be empty.');
     }
+    this.#needVoice();
+    const { tracks } = await this.lookUp(input, requestedBy, { origin: sourceHint === 'web_ui' ? 'web_ui' : 'youtube' });
+    return this.#queueUp(tracks, requestedBy, requesterId);
+  }
+
+  /**
+   * The songs behind a search or a link, without queueing them: { tracks, name }, with the
+   * name of the playlist or album when it is one. `max` songs of a YouTube playlist, if given.
+   */
+  async lookUp(input, requestedBy, { origin = 'youtube', max } = {}) {
     input = input.trim();
-    if (!this.voiceChannel.connected) {
-      // A live bot can only join the channel of whoever asks, which the Discord gateway handles.
-      if (this.output.live) throw new UserError(NOT_IN_VOICE);
-      this.joinVoice();
+    if (!this.spotify.isSpotifyUrl(input)) {
+      const found = await this.ytDlp.resolveQuery(input, requestedBy, origin, max);
+      return { tracks: [].concat(found), name: Array.isArray(found) ? found.name : null };
     }
-
-    const addedTracks = [];
-
-    if (this.spotify.isSpotifyUrl(input)) {
-      const meta = await this.spotify.extractMetadata(input, requestedBy);
-      for (const item of meta.items) {
-        // Known duration (live Spotify metadata): search YouTube only when it plays.
-        if (item.duration && this.ytDlp.searchTrack) {
-          addedTracks.push(this.ytDlp.searchTrack(item, requestedBy));
-          continue;
-        }
-        const track = await this.ytDlp.resolveQuery(item.query, requestedBy, 'spotify_matched');
-        track.title = item.title;
-        track.artist = item.artist;
-        addedTracks.push(track);
+    const meta = await this.spotify.extractMetadata(input, requestedBy);
+    const tracks = [];
+    for (const item of meta.items) {
+      // Known duration (live Spotify metadata): search YouTube only when it plays.
+      if (item.duration && this.ytDlp.searchTrack) {
+        tracks.push(this.ytDlp.searchTrack(item, requestedBy));
+        continue;
       }
-    } else {
-      const origin = sourceHint === 'web_ui' ? 'web_ui' : 'youtube';
-      addedTracks.push(...[].concat(await this.ytDlp.resolveQuery(input, requestedBy, origin)));
+      const track = await this.ytDlp.resolveQuery(item.query, requestedBy, 'spotify_matched');
+      track.title = item.title;
+      track.artist = item.artist;
+      tracks.push(track);
     }
-
-    return this.#queueUp(addedTracks, requestedBy, requesterId);
+    return { tracks, name: meta.type === 'track' ? null : meta.name };
   }
 
   /** Songs already known (favourites, search results): queued as they are, without looking them up again. `next`: they play first. */
   enqueueSaved(saved, requestedBy, requesterId = null, { next = false } = {}) {
-    if (!this.voiceChannel.connected) {
-      if (this.output.live) throw new UserError(NOT_IN_VOICE);
-      this.joinVoice();
-    }
+    this.#needVoice();
     return this.#queueUp(saved.map((s) => this.ytDlp.savedTrack(s, requestedBy)), requestedBy, requesterId, next);
+  }
+
+  /** The simulation joins by itself. A live bot can only join the channel of whoever asks, which the Discord gateway handles. */
+  #needVoice() {
+    if (this.voiceChannel.connected) return;
+    if (this.output.live) throw new UserError(NOT_IN_VOICE);
+    this.joinVoice();
+  }
+
+  /**
+   * Plays a song right away: one that waits (its id), or any known song. The song that plays
+   * is over, as with a skip, and the rest of the queue stays as it is.
+   */
+  playNow(song, actor, actorId = null) {
+    this.#needVoice();
+    const onSpotify = this.activeSource === 'SPOTIFY_CONNECT';
+    if (onSpotify && (this.handoverPolicy === 'strict_lock' || (this.isPlaying && this.handoverPolicy === 'spotify_priority'))) {
+      throw new UserError('Spotify goes first here: the queue waits until it is done.');
+    }
+    const track = typeof song === 'string' ? this.queue.find((t) => t.id === song) : this.ytDlp.savedTrack(song, actor);
+    if (!track) throw new UserError('That song is not in the queue anymore.');
+    if (typeof song !== 'string' && actorId) track.requesterId = actorId;
+    this.queue = [track, ...this.queue.filter((t) => t !== track)];
+    if (!onSpotify) return this.skip(actor, actorId);
+    if (this.isPlaying) this.#pauseSpotify();
+    this.#startNextQueueTrack();
+    this.#broadcast();
+    return { ok: true, currentTrack: this.currentTrack };
   }
 
   #queueUp(addedTracks, requestedBy, requesterId, next = false) {
@@ -522,7 +567,8 @@ export class AudioEngine {
     return true;
   }
 
-  skip(actor = 'Web UI') {
+  /** `actorId`: their Discord id, when known. */
+  skip(actor = 'Web UI', actorId = null) {
     if (this.activeSource === 'SPOTIFY_CONNECT') {
       const res = this.connect.next();
       if (!res.ok) return this.#queueOverPausedSpotify(actor) ? { ok: true, currentTrack: this.currentTrack } : res;
@@ -532,6 +578,7 @@ export class AudioEngine {
     if (this.#notInVoice()) return { ok: false, reason: NOT_IN_VOICE };
     if (this.currentTrack) {
       this.eventBus.log('engine', `Skipped "${this.currentTrack.title}" (${actor}).`, 'info');
+      this.eventBus.emit('skipped', { track: this.currentTrack.id, by: { id: actorId, name: actor } });
       this.#retire(this.currentTrack); // a skip moves on, even when the song is on repeat
     }
     this.#startNextQueueTrack();
@@ -698,6 +745,13 @@ export class AudioEngine {
     this.eventBus.log('engine', `Autoplay ${this.autoplay ? 'on' : 'off'} (${actor}).`, 'info');
     this.#broadcast();
     return { ok: true, autoplay: this.autoplay };
+  }
+
+  setSecret(on, actor = 'Web UI') {
+    this.secret = Boolean(on);
+    this.eventBus.log('engine', `Secret queue ${this.secret ? 'on' : 'off'} (${actor}).`, 'info');
+    this.#broadcast();
+    return { ok: true, secret: this.secret };
   }
 
   /** A song people asked for: after theirs but before autoplay's pick, and in turn when the queue is fair. */

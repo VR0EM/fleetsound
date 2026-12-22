@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0 (2026-12-22)
+
+Playlists, statistics, songs you start with one click, and a switch for each extra.
+
+- **Playlists.** Give one a name and add songs to it, or paste the link of a Spotify or YouTube playlist to bring it over: everything Spotify shows without an account (100 songs at most), or up to 500 songs from YouTube. Paste the link again later and only the new songs are added. Everyone can play every playlist, also with `/playlist`; whoever made it, and admins, can change it. They are under *Library*, next to your favourites.
+- **Play a song right away.** Point at a cover in the queue, *Played*, *Library* or the search results and click to hear that song now; on a phone, tap the cover. The rest of the queue stays as it is.
+- **Statistics,** under *Played*: what played most in a month or a year, who picks, who skips whom, when there is music, and which sounds. Any song goes back into the queue with one click.
+- **Notes.** Leave a line on a song with `/note`, and Discord shows it whenever that song plays.
+- **In Discord's now-playing message** you see how often a song played before and who picked it first. The 100th, 250th, 500th and 1000th song get a message in Discord.
+- **Secret queue.** One button (or `/secret`) hides who picked a song until it is over: guess whose it is.
+- **A goodbye sound,** next to your intro: it plays when you leave voice (`/outro`).
+- **Clip song,** on the *Sounds* page, makes a sound out of the last half minute of what plays.
+- **`/recap month` and `/recap year`,** next to the week.
+- **Your group decides.** Admins can turn each of these off under *Settings → Extras*, and the whole history too. What is off is gone for everyone, and nothing new is kept for it. *Erase it all* removes what was kept. Everyone can read in *Settings* what FleetSound keeps.
+- **New in what it keeps:** who skipped a song and who played a sound. Turn off *Who skips and who plays sounds* if you don't want that.
+- **Really a year.** History stopped at 5000 songs, which a busy server reaches sooner. It now has its own file, `history.jsonl`, next to the saved state; what you had moves there by itself. Going back to 1.4 afterwards leaves *Played* empty, so keep a copy of `data/` if you might.
+- **The cover fills its square** on a computer, sharp, instead of leaving a blurred part below it.
+- **The small player** on a phone has a previous button too.
+
 ## 1.4.0 (2026-12-22)
 
 A new web remote.

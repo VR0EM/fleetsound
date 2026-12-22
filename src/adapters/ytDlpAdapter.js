@@ -59,6 +59,9 @@ export class YtDlpAdapter {
     if (!trimmed) {
       throw new UserError('Query or URL cannot be empty.');
     }
+    if (trimmed.includes('youtube.com/playlist?')) {
+      return Object.assign(SAMPLE_CATALOG.map((song) => this.resolveQuery(song.title, requestedBy, origin)), { name: 'Songs from YouTube' });
+    }
 
     if (this.cookieStatus === 'expired') {
       this.eventBus.log(

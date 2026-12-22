@@ -42,14 +42,14 @@ test('a song on repeat counts every time it played', () => {
   }
   diary.observe(state(track('b', 0)));
   assert.deepEqual(diary.plays.map((p) => [p.title, p.played, p.skipped]), Array(3).fill(['Song a', 199, false]));
-  assert.equal(diary.week().onRepeat.count, 3);
+  assert.equal(diary.last(7).onRepeat.count, 3);
 });
 
 test('a song that was interrupted and goes on is one play', () => {
   const { diary } = setup();
   diary.observe(state(track('a', 60)));
   diary.observe(state(null, false)); // /leave
-  assert.equal(diary.week().seconds, 60);
+  assert.equal(diary.last(7).seconds, 60);
   diary.observe(state(track('a', 60))); // back, where it was
   diary.observe(state(track('spotify', 30))); // Spotify came between
   diary.observe(state(track('a', 62)));
@@ -100,7 +100,7 @@ test('the week leaves out older songs, and restore drops bad entries', () => {
     null,
   ]);
   assert.equal(diary.plays.length, 2);
-  const week = diary.week();
+  const week = diary.last(7);
   assert.equal(week.songs, 1);
   assert.equal(week.seconds, 100);
 });

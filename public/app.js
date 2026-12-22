@@ -5,6 +5,7 @@ let viewer = null; // { id, name, admin }: who is signed in, as the server says
 let viewerKey = null; // the signed-in Discord member: their id (an older sign-in: their name)
 let profiles = {}; // name → { intro, liked: [song keys] }
 let sounds = []; // { name, emoji, plays }
+let features = {}; // what admins left on: { notes: true, … }
 let latestState = null;
 let lastTrackId = null;
 let lastQueueKey = null;
@@ -270,13 +271,14 @@ if ('mediaSession' in navigator) {
 }
 
 // --- Artwork and ambient glow ---------------------------------------------------------
-let artworkUrl = null;
+let artworkUrl; // null: a song without a cover
 let goneUrl = null; // a cover that did not load
 let ambientIndex = 0;
 
 function renderArtwork(thumbnail) {
   const small = coverUrl(thumbnail);
-  let url = small?.replace('/mqdefault.jpg', '/hqdefault.jpg') ?? null; // YouTube's small cover is too coarse here
+  const video = small?.match(/^https:\/\/i\.ytimg\.com\/vi\/[\w-]{11}\//)?.[0]; // the cover YouTube names is too coarse here
+  let url = video ? `${video}hqdefault.jpg` : small;
   if (url === goneUrl) url = null;
   if (url === artworkUrl) return;
   artworkUrl = url;
@@ -287,12 +289,17 @@ function renderArtwork(thumbnail) {
   el('dockArt').hidden = !url;
   if (url) el('dockArt').src = small;
   el('stage').classList.toggle('bare', !url); // without a cover the waveform takes the stage
-  el('stage').style.setProperty('--cover', url ? `url(${JSON.stringify(url)})` : 'none');
+  el('stage').style.setProperty('--cover', url ? `url(${JSON.stringify(small)})` : 'none');
+  if (url && video) { // the sharp one, as soon as it is here: not every video has it
+    const sharp = new Image();
+    sharp.onload = () => { if (url === artworkUrl && sharp.naturalWidth > 480) art.src = sharp.src; };
+    sharp.src = `${video}maxresdefault.jpg`;
+  }
   // Two layers cross-fade, so a new cover blends in instead of popping.
   const layers = document.querySelectorAll('.ambient-layer');
   ambientIndex ^= 1;
   const next = layers[ambientIndex];
-  if (url) next.style.backgroundImage = `url(${JSON.stringify(url)})`;
+  if (url) next.style.backgroundImage = `url(${JSON.stringify(small)})`;
   next.classList.toggle('on', Boolean(url));
   layers[ambientIndex ^ 1].classList.remove('on');
 }
@@ -335,6 +342,9 @@ function face(name, avatar = latestState?.voiceChannel.avatars?.[latestState.voi
   return `<span class="face" style="--hue:${hueOf(name)}" aria-hidden="true">${escapeHtml([...name.trim()][0]?.toUpperCase() ?? '?')}</span>`;
 }
 
+/** Whoever picked a song, unless that is a secret for now. */
+const pickerFace = (track) => (track.secret ? '<span class="face secret" aria-hidden="true">?</span>' : face(track.requestedBy));
+
 const MAX_FACES = 4;
 /** Who is listening, beside the channel's name; with nobody there, when FleetSound leaves. Rebuilt only when it changed. */
 function renderFaces({ connected, listeners, avatars = [] }, leaving) {
@@ -372,6 +382,7 @@ el('who').addEventListener('beforetoggle', (e) => {
 });
 
 function renderEngine(engine) {
+  const before = latestState?.currentTrack;
   latestState = engine;
   root.dataset.mode = engine.mode;
 
@@ -391,6 +402,8 @@ function renderEngine(engine) {
     stopSeeking(); // that was for the song before
     buildWaveform(trackKey);
     loadPlayed(); // the song before is in it now
+    const over = before?.secret && engine.recent?.find((t) => t.id === before.id);
+    if (over) say(`${over.title} was ${over.requestedBy}'s pick.`);
   }
 
   renderArtwork(track?.thumbnail);
@@ -403,10 +416,10 @@ function renderEngine(engine) {
   el('npTitle').title = title;
   el('dockTitle').textContent = title;
   el('dockArtist').textContent = track?.artist ?? '';
-  const by = track?.origin === 'spotify_connect' ? '<span class="by">via Spotify Connect</span>' : track && `<span class="by">${face(track.requestedBy)}<span>${escapeHtml(track.requestedBy)}</span></span>`;
+  const by = track?.origin === 'spotify_connect' ? '<span class="by">via Spotify Connect</span>' : track && `<span class="by">${pickerFace(track)}<span>${escapeHtml(track.requestedBy)}</span></span>`;
   const line = track
     ? `<span class="artist">${escapeHtml(track.artist)}</span>${by}`
-    : !vc.connected && engine.queue.length ? `${plural(engine.queue.length, 'song')} waiting`
+    : engine.queue.length ? `${plural(engine.queue.length, 'song')} waiting`
       : !vc.connected && !mayJoin() ? 'Use /join in Discord to bring FleetSound to your channel' : 'Add a track to get started';
   if (line !== lastArtistLine) el('npArtist').innerHTML = lastArtistLine = line;
   el('joinBtn').hidden = !mayJoin();
@@ -451,6 +464,8 @@ function renderEngine(engine) {
   if (lyricsOn) loadLyrics();
   el('fairBtn').setAttribute('aria-pressed', String(engine.fairQueue));
   el('autoplayBtn').setAttribute('aria-pressed', String(engine.autoplay));
+  el('secretBtn').setAttribute('aria-pressed', String(engine.secret));
+  el('soundClip').hidden = !latestListen?.available || engine.activeSource !== 'QUEUE' || !engine.currentTrack;
 
   renderSettings(engine);
   wakeBars();
@@ -463,6 +478,7 @@ const ICON = {
   next: '<path d="M4 7h9M4 12h6M4 17h6M17.5 7v10M14 13.5l3.5 3.5 3.5-3.5"/>',
   heart: '<path d="M12 20s-7.5-4.4-7.5-10.1A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6C19.5 15.6 12 20 12 20z"/>',
   done: '<polyline points="5 12.5 10 17.5 19 7"/>',
+  back: '<polyline points="14.5 5.5 8 12 14.5 18.5"/>',
 };
 const icon = (name) =>
   `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
@@ -475,11 +491,17 @@ function cover(track) {
     : '<span class="queue-cover"></span>';
 }
 
-/** One song in a list. `meta` and `actions` are HTML. */
-function songRow(track, { meta = escapeHtml(track.artist), actions = '', className = '', attrs = '' } = {}) {
+/** Its cover, as the button that plays it right away. The server knows it by its key, or by its id while it waits. */
+const playCover = (track, id) => `
+        <button class="cover-btn" ${id ? `data-now-id="${escapeHtml(id)}"` : `data-now="${escapeHtml(track.key ?? songKey(track))}"`} type="button" aria-label="Play ${escapeHtml(track.title)} now" title="Play now">
+          ${cover(track)}<svg class="cover-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#iconPlay" /></svg>
+        </button>`;
+
+/** One song in a list. `meta` and `actions` are HTML; `id` is that of a waiting song. */
+function songRow(track, { meta = escapeHtml(track.artist), actions = '', className = '', attrs = '', id } = {}) {
   return `
       <li class="queue-item ${className}" ${attrs}>
-        ${cover(track)}
+        ${playCover(track, id)}
         <div class="queue-main">
           <div class="queue-title">${escapeHtml(track.title)}</div>
           <div class="queue-meta">${meta}</div>
@@ -493,7 +515,7 @@ function songRow(track, { meta = escapeHtml(track.artist), actions = '', classNa
 const askedBy = (track, by = track.requestedBy, when = '') =>
   by === 'Autoplay'
     ? `${when}${escapeHtml(track.artist)} · picked by Autoplay`
-    : `${face(by)}${when}${escapeHtml(track.artist)}<span class="asker"> · ${escapeHtml(by)}</span>`;
+    : `${track.secret ? pickerFace(track) : face(by)}${when}${escapeHtml(track.artist)}<span class="asker"> · ${escapeHtml(by)}</span>`;
 
 // What you can do with a song in any list. The server knows it by its key.
 const heart = (key) => (me() ? `<button class="row-icon-btn heart" data-like="${escapeHtml(key)}" type="button">${icon('heart')}</button>` : '');
@@ -527,6 +549,7 @@ function renderQueue(queue, recent) {
       const id = escapeHtml(item.id);
       const title = escapeHtml(item.title);
       parts.push(songRow(item, {
+        id: item.id,
         attrs: `data-id="${id}"`,
         meta: `${askedBy(item)}${item.origin === 'spotify_matched' ? ' · via Spotify' : ''}`,
         actions: `
@@ -729,6 +752,7 @@ function openTab(name) {
   for (const view of document.querySelectorAll('.tab-view')) view.classList.toggle('active', view.id === `view-${name}`);
   el('settingsBtn').setAttribute('aria-pressed', String(name === 'settings'));
   loadFavourites();
+  loadPlaylists();
   loadPlayed();
   if (name === 'search' && searchedFor === null) searchFor('');
 }
@@ -956,11 +980,14 @@ function renderResults(query, known, found = null, nothing = '') {
 
 // The buttons of a song, in any list.
 document.addEventListener('click', async ({ target }) => {
-  const btn = target.closest?.('[data-add], [data-next], [data-like]');
+  const btn = target.closest?.('[data-now], [data-now-id], [data-add], [data-next], [data-like]');
   if (!btn) return;
-  const { add: last, next, like } = btn.dataset;
+  const { now, nowId, add: last, next, like } = btn.dataset;
   btn.disabled = true; // one song per click, however long it takes
-  if (like !== undefined) await apiPost('/api/profile/like', { key: like, user: currentUser });
+  if (btn.matches('.cover-btn')) {
+    const res = await apiPost('/api/queue/play', { id: nowId, key: now, user: currentUser });
+    if (res.ok) say(`${res.title} plays now.`);
+  } else if (like !== undefined) await apiPost('/api/profile/like', { key: like, user: currentUser });
   else {
     const res = await apiPost('/api/queue/song', { key: next ?? last, next: next !== undefined, user: currentUser });
     if (res.ok) {
@@ -1158,8 +1185,8 @@ el('queueList').addEventListener('keydown', (e) => {
   );
 });
 
-// Taking turns and autoplay: two switches under the queue.
-for (const [id, url] of [['fairBtn', '/api/settings/fair'], ['autoplayBtn', '/api/settings/autoplay']]) {
+// Taking turns, autoplay and the secret queue: the switches under the queue.
+for (const [id, url] of [['fairBtn', '/api/settings/fair'], ['autoplayBtn', '/api/settings/autoplay'], ['secretBtn', '/api/settings/secret']]) {
   el(id).addEventListener('click', () => apiPost(url, { on: el(id).getAttribute('aria-pressed') !== 'true' }));
 }
 
@@ -1291,7 +1318,7 @@ const me = () => viewerKey ?? (latestState?.mode === 'simulation' ? currentUser 
 const songKey = (t) => (/^https:\/\//.test(t.sourceUrl ?? '') ? t.sourceUrl : `${t.artist}|${t.title}`.toLowerCase());
 
 // Own keys only: a member called "constructor" must not find Object's.
-const myProfile = () => (Object.hasOwn(profiles, me() ?? '') ? profiles[me()] : { intro: null, liked: [] });
+const myProfile = () => (Object.hasOwn(profiles, me() ?? '') ? profiles[me()] : { intro: null, outro: null, liked: [] });
 
 /** The hearts in the lists: filled for your favourites. */
 function markLiked() {
@@ -1314,18 +1341,22 @@ function renderMine() {
   like.title = liked ? 'In your favourites · remove' : 'Save to your favourites';
   like.setAttribute('aria-label', like.title);
 
-  el('introPick').hidden = !me() || !sounds.length;
-  const select = el('introSelect');
   const options = ['', ...sounds.map((s) => s.name).sort()];
-  if (select.dataset.options !== options.join('|')) {
-    select.dataset.options = options.join('|');
-    select.innerHTML = options.map((n) => `<option value="${escapeHtml(n)}">${n ? escapeHtml(n) : 'None'}</option>`).join('');
+  for (const which of ['intro', 'outro']) {
+    el(`${which}Pick`).hidden = !me() || !sounds.length;
+    const select = el(`${which}Select`);
+    if (select.dataset.options !== options.join('|')) {
+      select.dataset.options = options.join('|');
+      select.innerHTML = options.map((n) => `<option value="${escapeHtml(n)}">${n ? escapeHtml(n) : 'None'}</option>`).join('');
+    }
+    select.value = mine[which] ?? '';
   }
-  select.value = mine.intro ?? '';
 
   const fav = el('favoritesBtn');
   if (fav) fav.hidden = !mine.liked.length;
-  el('favouritesTab').hidden = !me();
+  el('favouritesTab').hidden = !me() && !features.playlists;
+  el('libraryBar').hidden = !me(); // without a name there are no favourites, only the playlists
+  if (!me() && features.playlists) showLibrary('playlists');
   favouritesKey = JSON.stringify([me(), mine.liked]);
   loadFavourites();
   markLiked();
@@ -1367,13 +1398,60 @@ async function loadFavourites() {
       </li>`;
 }
 
+// --- Playlists: the other half of the library ---
+let libraryPage = 'favourites'; // or 'playlists'
+let playlists = null; // the script behind them, once someone opened them
+
+function showLibrary(page) {
+  if (page === libraryPage) return;
+  libraryPage = page;
+  for (const btn of el('libraryPages').children) btn.classList.toggle('active', btn.dataset.page === page);
+  el('favouritesList').hidden = page !== 'favourites';
+  el('playlistForm').hidden = el('playlistList').hidden = page !== 'playlists';
+  loadPlaylists();
+}
+el('libraryPages').addEventListener('click', ({ target }) => target.dataset.page && showLibrary(target.dataset.page));
+
+async function loadPlaylists() {
+  if (root.dataset.tab !== 'favourites' || libraryPage !== 'playlists') return;
+  playlists ??= import(`/playlists.js?${el('version').textContent}`).then(({ createPlaylists }) =>
+    createPlaylists({ el, escapeHtml, face, cover, songRow, heart, addBtn, icon, markLiked, longTime, plural, apiPost, added, say, user: () => currentUser }));
+  await playlists.then((p) => p.load()).catch(() => {
+    playlists = null; // asked again next time
+    el('playlistList').innerHTML = '<li class="queue-empty">Could not load the playlists. Open this page again in a moment.</li>';
+  });
+}
+
 // --- What played, evening by evening; fetched when the page shows, and again after each song ---
+let playedPage = 'evenings'; // or 'stats'
+let statistics = null; // the script behind the statistics, once someone opened them
 let plays = null; // newest first
 let playsMore = false; // the server has older ones
 
+/** The evenings, or their numbers. */
+function showPlayed(page) {
+  if (page === playedPage) return;
+  playedPage = page;
+  for (const btn of el('playedPages').children) btn.classList.toggle('active', btn.dataset.page === page);
+  el('playedList').hidden = page !== 'evenings';
+  el('stats').hidden = el('statsPeriod').hidden = page !== 'stats';
+  loadPlayed();
+}
+el('playedPages').addEventListener('click', ({ target }) => target.dataset.page && showPlayed(target.dataset.page));
+
+async function loadStats() {
+  statistics ??= import(`/stats.js?${el('version').textContent}`).then(({ createStats }) =>
+    createStats({ el, escapeHtml, face, playCover, longTime, plural, clock, hueOf, addBtn, say }));
+  await statistics.then((s) => s.load()).catch(() => {
+    statistics = null; // asked again next time
+    el('stats').innerHTML = '<p class="queue-empty">Could not load the statistics. Open this page again in a moment.</p>';
+  });
+}
+
 async function loadPlayed(older = false) {
   if (root.dataset.tab !== 'played') return;
-  const res = await fetch(`/api/played${older ? `?before=${plays.at(-1).at}` : ''}`).then((r) => r.json()).catch(() => null);
+  if (playedPage === 'stats') return loadStats();
+  const res = await fetch(`/api/played${older ? `?before=${plays?.at(-1).at ?? ''}` : ''}`).then((r) => r.json()).catch(() => null);
   if (!res?.ok) {
     if (!plays) el('playedList').innerHTML = '<li class="queue-empty">Could not load what played. Open this page again in a moment.</li>';
     return;
@@ -1444,7 +1522,7 @@ el('playedList').addEventListener('click', async ({ target }) => {
 });
 
 el('favouritesList').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button');
+  const btn = e.target.closest('[data-fav-all], [data-fav-add], [data-fav-remove]');
   if (!btn) return;
   const { favAdd, favRemove, title } = btn.dataset;
   btn.disabled = true; // one song per click, however long it takes
@@ -1456,8 +1534,44 @@ el('favouritesList').addEventListener('click', async (e) => {
 });
 
 el('likeBtn').addEventListener('click', () => apiPost('/api/profile/like', { user: currentUser }));
-el('introSelect').addEventListener('change', (e) =>
-  apiPost('/api/profile/intro', { sound: e.target.value || null, user: currentUser }));
+for (const which of ['intro', 'outro']) {
+  el(`${which}Select`).addEventListener('change', (e) => apiPost(`/api/profile/${which}`, { sound: e.target.value || null, user: currentUser }));
+}
+
+// --- What admins can turn off: a switch each. What is off is not on the page at all ---
+function renderFeatures(list = []) {
+  features = Object.fromEntries(list.map((f) => [f.name, f.on]));
+  for (const part of document.querySelectorAll('[data-feature]')) part.classList.toggle('off', !features[part.dataset.feature]);
+  el('keptDesc').textContent = features.history
+    ? `Every song and who picked it${features.people ? ', who skipped it, and who plays which sound' : ''}, for a year.`
+    : 'Nothing about what plays or who listens.';
+  if (!features.history && root.dataset.tab === 'played') openTab('queue');
+  if (!features.stats) showPlayed('evenings');
+  if (!features.playlists) showLibrary('favourites');
+
+  const rows = el('featureList');
+  if (rows.children.length !== list.length) {
+    rows.innerHTML = list.map(({ name, title, about }) => `
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-title" id="feature-${name}">${escapeHtml(title)}</div>
+          <div class="setting-desc">${escapeHtml(about)}${name === 'history' ? ' <button class="link-btn" id="eraseBtn" type="button">Erase it all</button>' : ''}</div>
+        </div>
+        <button class="switch" role="switch" data-switch="${name}" type="button" aria-labelledby="feature-${name}"></button>
+      </div>`).join('');
+  }
+  for (const { name, set, needs } of list) {
+    const btn = rows.querySelector(`[data-switch="${name}"]`);
+    btn.setAttribute('aria-checked', String(set));
+    btn.disabled = Boolean(needs) && !features[needs]; // it does nothing without the other one
+  }
+}
+el('featureList').addEventListener('click', async ({ target }) => {
+  if (target.dataset.switch) return apiPost('/api/settings/feature', { name: target.dataset.switch, on: target.getAttribute('aria-checked') !== 'true' });
+  if (target.id !== 'eraseBtn' || !confirm('Erase everything that was kept: every song, who picked and skipped it, and who played which sound? This cannot be undone.')) return;
+  const res = await apiPost('/api/history/erase');
+  if (res.ok) say('The history is erased.');
+});
 
 // --- The soundboard: pads, the most used first. The order only changes with the list, never under a finger ---
 function renderSounds(next = sounds) {
@@ -1501,6 +1615,18 @@ el('soundFile').addEventListener('change', (e) => {
   newSound(e.target.files[0]);
   e.target.value = '';
 });
+// The last half minute of the song that plays, in the window where a sound is cut.
+el('soundClip').addEventListener('click', async () => {
+  const { title } = latestState.currentTrack;
+  el('soundClip').disabled = true;
+  say('Cutting it out of the song…');
+  const res = await fetch('/api/clip').catch(() => null);
+  const clip = res?.ok ? await res.blob().catch(() => null) : null;
+  el('soundClip').disabled = false;
+  if (!clip) return say((await res?.json().catch(() => null))?.error ?? 'Connection lost. Try again in a moment.');
+  say();
+  newSound(new File([clip], `${title}.mp3`, { type: 'audio/mpeg' }), { recent: true });
+});
 el('soundEditBtn').addEventListener('click', ({ target }) => {
   const on = el('view-sounds').classList.toggle('editing'); // now a pad opens its own window
   target.setAttribute('aria-pressed', String(on));
@@ -1528,7 +1654,8 @@ function openSoundDialog(title, { name = '', emoji = '' }) {
   if (!el('soundDialog').open) el('soundDialog').showModal();
 }
 
-async function newSound(file) {
+/** `recent`: a clip of the song, of which the end is what someone just heard. */
+async function newSound(file, { recent = false } = {}) {
   if (!file) return;
   if (file.size > MAX_SOUND_BYTES) return say('That file is too large: 5 MB at most.');
   soundFile = file;
@@ -1542,8 +1669,8 @@ async function newSound(file) {
   el('cutNote').hidden = Boolean(data);
   if (!data) return;
   el('cutStart').max = el('cutEnd').max = data.duration;
-  el('cutStart').value = 0;
-  el('cutEnd').value = Math.min(data.duration, MAX_SOUND_SECONDS);
+  el('cutEnd').value = recent ? data.duration : Math.min(data.duration, MAX_SOUND_SECONDS);
+  el('cutStart').value = recent ? Math.max(0, data.duration - 8) : 0;
   drawCut();
   showCut();
 }
@@ -1766,12 +1893,16 @@ function connectEvents() {
     profiles = snap.profiles ?? {};
     renderViewer();
     renderListen(snap.listen);
+    plays = null; // read anew: what is kept may have changed
     renderSounds(snap.sounds);
     el('version').textContent = snap.version ? `v${snap.version}` : '';
+    renderFeatures(snap.features);
     renderEngine(snap.engine);
     renderDiscordMessages(snap.discordMessages);
     renderCommands(snap.commands ?? []);
     renderLogs(snap.logs);
+    loadPlaylists();
+    loadPlayed();
   });
   on('state', renderEngine);
   on('tick', ({ id, elapsed, isPlaying }) => {
@@ -1790,6 +1921,7 @@ function connectEvents() {
     renderMine();
   });
   on('notice', ({ text }) => say(text));
+  on('playlists', loadPlaylists);
   on('listeners', (listeners) => renderListen({ ...latestListen, listeners }));
   on('discord', renderDiscordMessages);
   on('log', prependLog);

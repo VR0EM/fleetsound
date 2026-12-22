@@ -19,7 +19,8 @@ const COOLDOWN_MS = 1000; // per person: friends, but still
 // other formats that point elsewhere (HLS, concat, ...) could make it fetch URLs or read
 // other files on the server, so they are refused, and so is every protocol but the file.
 const UPLOAD_FORMATS = 'mp3,ogg,wav,flac,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,aac,aiff,caf,wv,asf';
-const INTRO_COOLDOWN_MS = 60_000; // hopping in and out of voice is not a soundboard
+// Hopping in and out of voice is not a soundboard; nor is a shaky connection.
+const ENTRANCE_COOLDOWN_MS = { intro: 60_000, outro: 5 * 60_000 };
 
 /** "Sad Trombone " → "sad trombone"; letters, digits, spaces, - and _ only. */
 export function soundName(value) {
@@ -154,7 +155,7 @@ export class SimSoundLibrary {
 /** Plays sounds into the voice channel, and tells everyone who played what. */
 export class Soundboard {
   #lastPlay = new Map(); // person → time
-  #lastIntro = new Map(); // person → time
+  #lastIntro = new Map(); // 'intro' or 'outro' and the person → time
   #about = new Map(); // name → { emoji, plays }
 
   constructor({ library, output = null, engine, eventBus, profiles = null, now = Date.now }) {
@@ -199,7 +200,8 @@ export class Soundboard {
     return { ok: true, name };
   }
 
-  play(rawName, by) {
+  /** `id`: the Discord id of who plays it, when known. */
+  play(rawName, by, id = null) {
     const name = soundName(rawName);
     const file = this.library.path(name);
     if (!file) throw new UserError(`There is no sound called "${name}".`);
@@ -211,30 +213,31 @@ export class Soundboard {
     this.#note(name, { plays: (this.#about.get(name)?.plays ?? 0) + 1 });
     this.eventBus.log('sounds', `${by} played "${name}".`, 'info');
     this.eventBus.emit('sound', { name, by });
+    this.eventBus.emit('pressed', { sound: name, id, name: by });
     return { ok: true, name };
   }
 
-  /** Picks (or with null, clears) the sound that plays when `who` ({ id, name }) joins voice. */
-  setIntro(rawName, who) {
+  /** Picks (or with null, clears) the sound that plays when `who` ({ id, name }) joins voice, or leaves it ('outro'). */
+  setIntro(rawName, who, which = 'intro') {
     const name = rawName ? soundName(rawName) : null;
     if (name && !this.library.path(name)) throw new UserError(`There is no sound called "${name}".`);
-    this.profiles.setIntro(who, name);
+    this.profiles.setIntro(who, name, which);
     const by = who?.name ?? who;
-    this.eventBus.log('sounds', name ? `${by} picked "${name}" as their intro.` : `${by} has no intro any more.`, 'info');
-    return { ok: true, intro: name };
+    this.eventBus.log('sounds', name ? `${by} picked "${name}" as their ${which}.` : `${by} has no ${which} any more.`, 'info');
+    return { ok: true, [which]: name };
   }
 
-  /** Someone ({ id, name }) joined the voice channel: their intro plays, at most once a minute. */
-  playIntro(who) {
-    const name = this.profiles?.intro(who);
+  /** Someone ({ id, name }) joined the voice channel: their intro plays; or left it: their outro. */
+  playIntro(who, which = 'intro') {
+    const name = this.profiles?.intro(who, which);
     const file = name && this.library.path(name);
     if (!file || !this.engine.voiceChannel.connected) return;
-    const key = who?.id ?? who?.name ?? who;
-    if (this.now() - (this.#lastIntro.get(key) ?? 0) < INTRO_COOLDOWN_MS) return;
+    const key = `${which} ${who?.id ?? who?.name ?? who}`;
+    if (this.now() - (this.#lastIntro.get(key) ?? 0) < ENTRANCE_COOLDOWN_MS[which]) return;
     this.#lastIntro.set(key, this.now());
     this.output?.playSound(file);
     const by = who?.name ?? who;
-    this.eventBus.log('sounds', `${by} joined: "${name}".`, 'info');
+    this.eventBus.log('sounds', `${by} ${which === 'intro' ? 'joined' : 'left'}: "${name}".`, 'info');
     this.eventBus.emit('sound', { name, by });
   }
 

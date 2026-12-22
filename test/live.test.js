@@ -7,7 +7,7 @@ import { UserError } from '../src/core/errors.js';
 import { AudioEngine } from '../src/core/audioEngine.js';
 import { YtDlpAdapter } from '../src/adapters/ytDlpAdapter.js';
 import { SpotifyLive, parseEmbed, spotifyRef } from '../src/adapters/spotifyLive.js';
-import { targetFor } from '../src/adapters/ytDlpLive.js';
+import { playlistBehind, targetFor } from '../src/adapters/ytDlpLive.js';
 import { PassThrough } from 'node:stream';
 import { PermissionsBitField } from 'discord.js';
 import { bufferReady, ffmpegArgs } from '../src/adapters/voiceOutput.js';
@@ -168,6 +168,13 @@ describe('Live adapter helpers', () => {
     }
   });
 
+  it('finds the playlist a video was opened from, but not a mix', () => {
+    assert.equal(playlistBehind('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1-_a&index=2'), 'https://www.youtube.com/playlist?list=PL1-_a');
+    for (const link of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ', 'https://youtu.be/dQw4w9WgXcQ', 'https://elsewhere.test/watch?list=PL1', 'spotify:playlist:abc']) {
+      assert.equal(playlistBehind(link), link);
+    }
+  });
+
   it('recognizes Spotify tracks, albums and playlists in links and URIs', () => {
     assert.deepEqual(spotifyRef('https://open.spotify.com/intl-nl/track/2cGxRwrMyEAp8dEbuZaVv6?si=x'), { type: 'track', id: '2cGxRwrMyEAp8dEbuZaVv6' });
     assert.deepEqual(spotifyRef('spotify:album:4m2880jivSbbyEGAKfITCa'), { type: 'album', id: '4m2880jivSbbyEGAKfITCa' });
@@ -262,8 +269,8 @@ describe('Live adapter helpers', () => {
   it('registers the documented slash commands', () => {
     assert.deepEqual(COMMANDS.map((c) => c.name), [
       'play', 'skip', 'previous', 'pause', 'resume', 'seek', 'nowplaying', 'queue',
-      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'autoplay', 'turns', 'join', 'leave',
-      'sound', 'soundboard', 'intro', 'like', 'favorites', 'recap', 'help',
+      'shuffle', 'loop', 'remove', 'clear', 'volume', 'stop', 'autoplay', 'turns', 'secret', 'join', 'leave',
+      'sound', 'soundboard', 'intro', 'outro', 'like', 'favorites', 'playlist', 'note', 'recap', 'help',
     ]);
   });
 

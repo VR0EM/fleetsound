@@ -88,23 +88,37 @@ The queue (with an interrupted song and its position first), volume, repeat mode
 
 ## Recaps
 
-`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, link, who asked, how long it played, whether it was skipped; the cover follows from a YouTube link). On repeat, every time counts; a song that was interrupted and goes on later stays one play. When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up seven days. Plays are kept for a year, at most 5000, in the same state file. The web remote's *Played* page lists them per evening (`/api/played`, 100 at a time) and can queue an evening again without what was skipped.
+`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, link, who asked, how long it played, whether it was skipped and by whom; the cover follows from a YouTube link). On repeat, every time counts; a song that was interrupted and goes on later stays one play. When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up a week, a month or a year. Who played which sound is noted too. All of it is kept for a year in `history.jsonl` next to `STATE_PATH`: one line per song, added as it ends, so a long history costs nothing to save. The web remote's *Played* page lists them per evening (`/api/played`, 100 at a time) and can queue an evening again without what was skipped.
+
+`src/stats.js` counts a month or a year out of the diary when someone opens the statistics (`/api/stats`), in the time zone of whoever asks; it answers with names, never with Discord ids. `public/stats.js` draws them, and is only loaded when needed.
+
+## What an admin can turn off
+
+`src/features.js` lists the extras: the history and what is built on it, playlists, notes, the secret queue, goodbye sounds and clips. Whoever records something asks `features.on(name)` first, so what is off is not kept. The page hides what carries its `data-feature`, and Discord's command list follows. Only what is off is saved. `POST /api/history/erase` empties the history file.
+
+The secret queue is a view, not a gap in the data: `veiled()` in the engine takes the names out of the state on its way to the page and to Discord, and leaves you your own.
 
 ## Soundboard
 
-`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to the part chosen in the browser, 15 seconds at most, and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. The emoji of each sound and how often it was played (the most used come first) are in the state file. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
+`src/sounds.js` keeps sounds as Opus files in `SOUNDS_DIR`. An upload (at most 5 MB, any audio or video `ffmpeg` reads) is cut to the part chosen in the browser, 15 seconds at most, and loudness-normalised to −16 LUFS on the way in, so a sound never needs its own volume. *Clip song* fetches the last half minute of the playing song as an MP3 (`/api/clip`, cut from what is downloaded already) and opens it in the same form. Names are 1 to 32 letters, digits, spaces, `-` or `_`, which also keeps them safe as file names. At most 100 sounds; one play a second per person. The emoji of each sound and how often it was played (the most used come first) are in the state file. Playing decodes the file with `ffmpeg` into the mixer, which starts it within about a quarter of a second, also over music: the streams behind the mixer hold only about 0.15 s.
 
 ## The queue: turns and autoplay
 
 Two switches in the engine, saved with the queue. *Take turns* places a new song with `fairIndex()`: rounds are counted per person (the playing song is its requester's first), and the song goes before the first song of a later round than its own. *Autoplay* works from the engine's one-second tick: once the last song people asked for plays, it asks the yt-dlp adapter for songs related to it (`related()`: YouTube's own mix for that video, about 2 s) and queues the first one not played lately, preferring another artist. Being in the queue early, it preloads like any other song. The other finds are kept, for when someone removes the pick or YouTube refuses it; a failed lookup is tried again a few times, each after a longer wait. If the queue ran out meanwhile, the pick starts by itself, but never after a stop. What played lately is saved with the queue, so a restart does not bring it back. Songs people add go before autoplay's pick.
 
+A click on a cover plays that song right away (`playNow()`): it goes to the front and the song that plays is skipped, whatever the turns are; the rest of the queue keeps its order. Where Spotify goes first, it is refused.
+
 ## Intros and favourites
 
-`src/profiles.js` keeps, per person (by Discord user id, so a new nickname loses nothing), an intro sound and up to 500 favourite songs, in the state file. A nickname never opens a profile: everyone picks their own, someone else's id included. The engine announces newcomers to the voice channel as `arrived` events (not who is there when FleetSound joins), and the soundboard plays their intro, at most once a minute each. A favourite is saved with its link, title, artist and length, so `/favorites` queues it without a new lookup.
+`src/profiles.js` keeps, per person (by Discord user id, so a new nickname loses nothing), an intro and a goodbye sound, and up to 500 favourite songs, in the state file. A nickname never opens a profile: everyone picks their own, someone else's id included. The engine announces newcomers to the voice channel as `arrived` events (not who is there when FleetSound joins), and the soundboard plays their intro, at most once a minute each; `left` events do the same for a goodbye, at most once in five minutes. A favourite is saved with its link, title, artist and length, so `/favorites` queues it without a new lookup.
+
+## Playlists
+
+`src/playlists.js` keeps up to 50 playlists of 500 songs in the state file, each song saved like a favourite. `lookUp()` in the engine finds the songs behind a link without queueing them, so an import takes the same path as `/play`: Spotify's public embed page, or a flat YouTube listing. A song that is in the list already is skipped, which makes pasting the same link again an update. Everyone reads and plays every playlist (100 songs at a time); only its maker and admins change it. A change sends pages an empty `playlists` event, and whoever has the page open reads it again (`public/playlists.js`, loaded when first opened).
 
 ## Search
 
-`src/search.js` asks YouTube for twelve results as one flat listing (`ytsearch12:`), so a search costs one request and no video is looked up. Answers are remembered for half an hour. The page names a song only by its key (its link, or artist and title); the server queues it from what it knows itself: the queue, your favourites, the diary or a recent search. So a page can't make FleetSound open an address of its own choosing.
+`src/search.js` asks YouTube for twelve results as one flat listing (`ytsearch12:`), so a search costs one request and no video is looked up. Answers are remembered for half an hour. The page names a song only by its key (its link, or artist and title); the server queues it from what it knows itself: the queue, your favourites, a playlist, the diary or a recent search. So a page can't make FleetSound open an address of its own choosing.
 
 ## The web remote's layout
 

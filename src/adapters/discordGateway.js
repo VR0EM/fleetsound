@@ -43,6 +43,7 @@ export const COMMANDS = [
   new SlashCommandBuilder().setName('stop').setDescription('Stop playback (the queue stays)'),
   new SlashCommandBuilder().setName('autoplay').setDescription('Keep playing related songs when the queue runs out (on/off)'),
   new SlashCommandBuilder().setName('turns').setDescription("Take turns: everyone's first song before anyone's second (on/off)"),
+  new SlashCommandBuilder().setName('secret').setDescription('Hide who picked a song until it is over (on/off)'),
   new SlashCommandBuilder().setName('join').setDescription('Bring FleetSound to your voice channel'),
   new SlashCommandBuilder().setName('leave').setDescription('Disconnect FleetSound from voice'),
   new SlashCommandBuilder()
@@ -54,15 +55,37 @@ export const COMMANDS = [
     .setName('intro')
     .setDescription('The sound that plays when you join voice')
     .addStringOption((o) => o.setName('sound').setDescription('A soundboard sound, or "off"').setAutocomplete(true).setMaxLength(32)),
+  new SlashCommandBuilder()
+    .setName('outro')
+    .setDescription('The sound that plays when you leave voice')
+    .addStringOption((o) => o.setName('sound').setDescription('A soundboard sound, or "off"').setAutocomplete(true).setMaxLength(32)),
   new SlashCommandBuilder().setName('like').setDescription('Save the song that plays to your favourites (again to remove it)'),
   new SlashCommandBuilder().setName('favorites').setDescription('Queue your favourite songs, shuffled'),
-  new SlashCommandBuilder().setName('recap').setDescription('The last seven days in music'),
+  new SlashCommandBuilder()
+    .setName('playlist')
+    .setDescription('Queue a playlist from the web remote')
+    .addStringOption((o) => o.setName('name').setDescription('Which playlist').setRequired(true).setAutocomplete(true)),
+  new SlashCommandBuilder()
+    .setName('note')
+    .setDescription('Leave a line on the song that plays, shown whenever it plays')
+    .addStringOption((o) => o.setName('text').setDescription('Leave empty to take it away').setMaxLength(120)),
+  new SlashCommandBuilder()
+    .setName('recap')
+    .setDescription('What the server listened to')
+    .addStringOption((o) =>
+      o.setName('time').setDescription('Leave empty for the last seven days').addChoices(
+        { name: 'week', value: 'week' },
+        { name: 'month', value: 'month' },
+        { name: 'year', value: 'year' }
+      )
+    ),
   new SlashCommandBuilder().setName('help').setDescription('What every command does (only you see it)'),
 ].map((command) => command.toJSON());
 
-const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', 'help', 'autoplay', 'turns', 'intro', 'like']);
+const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', 'help', 'autoplay', 'turns', 'secret', 'intro', 'outro', 'note', 'like']);
 // Commands whose answer only matters to whoever used them: no message in the channel.
-const QUIET = new Set(['sound', 'intro', 'like', 'help']);
+const QUIET = new Set(['sound', 'intro', 'outro', 'note', 'like', 'help']);
+const PICKS = new Set(['play', 'favorites', 'playlist']); // and these while who picks a song is a secret
 const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
 const UNKNOWN_MESSAGE = 10008; // Discord's code for a message that was deleted
 const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
@@ -130,7 +153,7 @@ export const panelChannel = ({ appPermissions, channel, member }, current) =>
 /** What changes the panel; everything else (like the clock) is left alone. */
 export function panelKey(state) {
   const t = state.currentTrack;
-  return t ? [t.id, state.isPlaying, state.loopMode, state.volume, state.queue[0]?.id, state.queue.length].join('|') : '';
+  return t ? [t.id, state.isPlaying, state.loopMode, state.volume, state.queue[0]?.id, state.queue.length, state.secret].join('|') : '';
 }
 
 /** The link that adds the bot to a server with just the permissions it uses. */
@@ -281,6 +304,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 250);
     // When FleetSound leaves, the session's set; and when a song would not play, that it didn't.
     if (event === 'recap') post(toEmbed(discord.recapCard(state)));
+    if (event === 'milestone') post(toEmbed(discord.milestoneCard(state)));
+    if (event === 'features' && client.isReady()) listCommands().catch((err) => eventBus.log('discord', `Could not update the slash commands: ${err.message}`, 'warn'));
     if (event === 'notice') post(toEmbed({ description: escapeMarkdown(state.text) }, { error: true }));
   });
 
@@ -302,6 +327,13 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       }
     },
   });
+
+  /** Discord lists the commands that do something here: not those of what is turned off. */
+  async function listCommands() {
+    const commands = COMMANDS.filter(({ name }) => discord.features?.allows(`/${name}`) !== false);
+    await client.guilds.cache.get(config.discordGuildId)?.commands.set(commands);
+    return commands.length;
+  }
 
   // --- Discord events ------------------------------------------------------------------
   client.once(Events.ClientReady, async () => {
@@ -325,8 +357,8 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
           return !channel || seesChannel(channel, userId);
         },
       });
-      await guild.commands.set(COMMANDS);
-      eventBus.log('discord', `Logged in as ${client.user.tag}; ${COMMANDS.length} commands ready in ${guild.name}.`, 'success');
+      const count = await listCommands();
+      eventBus.log('discord', `Logged in as ${client.user.tag}; ${count} commands ready in ${guild.name}.`, 'success');
     } catch (err) {
       eventBus.log('discord', `Could not register the slash commands: ${err.message}`, 'error');
     }
@@ -372,7 +404,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       remove: () => interaction.options.getInteger('number', true),
       volume: () => interaction.options.getInteger('level') ?? '',
       sound: () => interaction.options.getString('name', true),
+      playlist: () => interaction.options.getString('name', true),
       intro: () => interaction.options.getString('sound') ?? '',
+      outro: () => interaction.options.getString('sound') ?? '',
+      note: () => interaction.options.getString('text') ?? '',
+      recap: () => interaction.options.getString('time') ?? '',
     }[name];
     return `/${name} ${option ? option() : ''}`.trim();
   }
@@ -409,7 +445,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     }
   });
 
-  /** /play suggests songs as you type; /sound and /intro the soundboard's sounds. */
+  /** /play suggests songs as you type; /playlist the playlists; /sound, /intro and /outro the soundboard's sounds. */
   async function onAutocomplete(interaction) {
     if (interaction.commandName === 'play') {
       const who = { id: interaction.member.id, name: interaction.member.displayName };
@@ -417,7 +453,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       return interaction.respond(items.slice(0, 25).map(suggestionChoice));
     }
     const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
-    const names = [...(interaction.commandName === 'intro' ? ['off'] : []), ...(discord.soundboard?.list() ?? [])];
+    if (interaction.commandName === 'playlist') {
+      const lists = (discord.playlists?.all() ?? []).filter((l) => l.name.toLowerCase().includes(typed)).slice(0, 25);
+      return interaction.respond(lists.map((l) => ({ name: `${l.name} · ${l.by}`.slice(0, 100), value: l.id })));
+    }
+    const names = [...(interaction.commandName === 'sound' ? [] : ['off']), ...(discord.soundboard?.list() ?? [])];
     const matches = names.filter((n) => n.includes(typed)).slice(0, 25);
     await interaction.respond(matches.map((name) => ({ name, value: name })));
   }
@@ -439,11 +479,12 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       await interaction.followUp({ embeds: [toEmbed({ description }, { error: true })], flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
     };
     // Acknowledged to Discord while the command already runs, not before it (a round trip saved).
-    const deferring = interaction.deferReply(QUIET.has(name) ? { flags: MessageFlags.Ephemeral } : {});
+    const quiet = QUIET.has(name) || (engine.secret && PICKS.has(name));
+    const deferring = interaction.deferReply(quiet ? { flags: MessageFlags.Ephemeral } : {});
     try {
       // Joining (1–2 s) and looking up the song (about 3 s) run side by side.
       let joining = null;
-      if (['play', 'join', 'sound', 'favorites'].includes(name) && output.connectedChannelId !== memberChannel.id) {
+      if (['play', 'join', 'sound', 'favorites', 'playlist'].includes(name) && output.connectedChannelId !== memberChannel.id) {
         joining = joinChannel(memberChannel);
       }
 
@@ -454,7 +495,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       ]);
 
       if (!res.ok) return await refuse(res.reply);
-      if (QUIET.has(name)) {
+      if (quiet) {
         // Only for whoever asked: as a card when there is one (/help), else one line.
         await interaction.editReply(res.card ? { embeds: [toEmbed(res.card)], allowedMentions: NO_MENTIONS } : { content: res.reply, allowedMentions: NO_MENTIONS });
         return;

@@ -152,7 +152,7 @@ input:focus-visible {
 }
 
 .topbar-inner {
-  max-width: 1120px;
+  max-width: var(--page);
   margin: 0 auto;
   height: 60px;
   padding: 0 32px;
@@ -167,7 +167,7 @@ input:focus-visible {
   position: relative;
   flex: 1;
   min-width: 200px;
-  max-width: 520px;
+  max-width: max(520px, var(--player) * 1.368);
   height: 40px;
 }
 
@@ -317,13 +317,20 @@ input:focus-visible {
 [data-theme="dark"] .icon-moon { display: none; }
 [data-theme="light"] .icon-sun { display: none; }
 
-/* Main Workspace */
+/* Main Workspace: beyond a laptop both columns grow with the window, with room left on both
+   sides. The player as far as the height lets it, so the page still fits, and everything
+   else keeps its proportion to it. */
+:root {
+  --player: clamp(310px, min(36vw, max(380px, min(380px + (100vw - 1440px) * 0.4, 100dvh - 420px))), 640px);
+  --page: calc(112px + var(--player) * 2.6526); /* 1120px on a laptop */
+}
+
 .workspace {
-  max-width: 1120px;
+  max-width: var(--page);
   margin: 0 auto;
-  padding: 44px 32px 64px;
+  padding: 44px 32px;
   display: grid;
-  grid-template-columns: clamp(310px, 36vw, 380px) minmax(0, 1fr);
+  grid-template-columns: var(--player) minmax(0, 1fr);
   gap: clamp(28px, 4vw, 48px);
   align-items: start;
 }
@@ -361,15 +368,15 @@ input:focus-visible {
   }
 }
 
-/* The stage: the whole cover, melting into its own blurred colours, where the waveform
-   is the seek bar. Always dark, so what lies on it is white in both themes. */
+/* The stage: the cover, melting into its own blurred colours, where the waveform is the
+   seek bar. Always dark, so what lies on it is white in both themes. */
 .stage {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  --h: 380px;
-  --from: 170px;
-  --to: 100px;
+  --h: var(--player);
+  --from: calc(var(--player) * 0.2 + 74px);
+  --to: calc(var(--player) * 0.2 - 24px);
   height: var(--h);
   display: flex;
   flex-direction: column;
@@ -408,12 +415,22 @@ input:focus-visible {
   aspect-ratio: 16 / 9;
 }
 
+/* Beside the queue the stage is square, and a wide cover fills it: its middle shows. */
+@media (min-width: 901px) {
+  .cover.wide {
+    left: 50%;
+    width: auto;
+    height: 100%;
+    transform: translateX(-50%);
+  }
+}
+
 /* One column: a lower stage, so the queue shows without scrolling. Lyrics get more room. */
 @media (max-width: 900px) {
   .stage {
     --h: 236px;
-    --from: 140px;
-    --to: 80px;
+    --from: 126px;
+    --to: 44px;
     border-radius: 20px;
   }
 }
@@ -432,14 +449,14 @@ input:focus-visible {
 
 .waveform {
   position: relative;
-  height: 76px;
+  height: calc(var(--player) * 0.2);
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
 }
 
 .wave-bar {
-  width: 3px;
+  width: max(3px, var(--player) / 127);
   height: 24%;
   border-radius: 999px;
   background: currentColor;
@@ -545,7 +562,7 @@ input:focus-visible {
 
 .lyrics p {
   margin: 0 0 12px;
-  font-size: 1.05rem;
+  font-size: max(1.05rem, var(--player) * 0.0442);
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
@@ -586,7 +603,7 @@ input:focus-visible {
 }
 
 .track-title {
-  font-size: 1.25rem;
+  font-size: clamp(1.25rem, var(--player) * 0.05, 1.6rem);
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.3;
@@ -625,6 +642,26 @@ input:focus-visible {
   width: 20px;
   height: 20px;
   font-size: 0.62rem;
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--hairline-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--ink);
+}
+
+.face.secret {
+  background: var(--hairline-strong);
+  color: var(--ink);
 }
 
 /* Transport Controls */
@@ -922,7 +959,7 @@ input:focus-visible {
 /* Smaller than this, an iPhone zooms the page in on a tap. */
 @media (pointer: coarse) {
   .inline-form input,
-  #introSelect {
+  select.select {
     font-size: 16px;
   }
   .seg-btn,
@@ -932,6 +969,11 @@ input:focus-visible {
   .queue-clear,
   .mode-btn {
     min-height: 38px;
+  }
+  .link-btn,
+  .prompt-link {
+    padding: 9px 0;
+    margin: -9px 0;
   }
 }
 
@@ -1063,6 +1105,44 @@ input:focus-visible {
   object-fit: cover;
   background: var(--surface-hover);
   box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+/* Pointing at a cover shows that it plays the song right away. */
+.cover-btn {
+  position: relative;
+  display: grid;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.cover-play {
+  position: absolute;
+  inset: 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(10, 12, 16, 0.6);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.cover-btn:is(:hover, :focus-visible) .cover-play {
+  opacity: 1;
+}
+
+/* No pointing on a touch screen: a small mark in the corner says it. */
+@media (hover: none) {
+  .cover-play {
+    inset: auto 2px 2px auto;
+    width: 17px;
+    height: 17px;
+    padding: 3px;
+    border-radius: 50%;
+    opacity: 1;
+  }
 }
 
 /* No cover: a note */
@@ -1690,6 +1770,263 @@ span.queue-cover {
   display: none;
 }
 
+/* What an admin turned off */
+.off {
+  display: none !important;
+}
+
+.extras-note {
+  margin: -14px 0 0;
+}
+
+.switch {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 16px;
+  border-radius: 50%;
+  background: var(--ink-tertiary);
+  transition: translate 0.15s ease, background-color 0.15s ease;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0; /* a finger high */
+}
+
+.switch[aria-checked="true"] {
+  background: var(--btn-solid-bg);
+}
+
+.switch[aria-checked="true"]::before {
+  translate: 16px 0;
+  background: var(--btn-solid-ink);
+}
+
+.switch:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* The playlists, and the songs of one */
+.playlist {
+  cursor: pointer;
+}
+
+.playlist button.queue-main {
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.playlist .queue-title,
+.playlist .queue-meta {
+  display: block;
+}
+
+.playlist-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 10px 0;
+}
+
+.playlist-head .queue-main {
+  flex: 1;
+}
+
+.playlist-head h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playlist-head .row-icon-btn {
+  opacity: 1;
+}
+
+.playlist-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 16px 6px 8px;
+  font-size: 0.82rem;
+}
+
+/* The statistics of a month or a year */
+.played-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stats {
+  display: grid;
+  gap: 26px;
+  align-content: start;
+}
+
+.stats ul {
+  list-style: none;
+}
+
+.stats .queue-heading {
+  padding-top: 0;
+}
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 32px;
+  padding: 0 6px;
+}
+
+.figures div {
+  display: grid;
+}
+
+.figures b {
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.figures span {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.who-picks li,
+.skips li {
+  display: grid;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 7px 6px;
+  font-size: 0.84rem;
+}
+
+.who-picks li {
+  grid-template-columns: 24px minmax(4.5em, 1fr) minmax(0, 2.4fr) 5em 7.5em;
+}
+
+.bar {
+  height: 8px;
+  width: calc(var(--part) * 100%);
+  min-width: 4px;
+  border-radius: 2px 4px 4px 2px;
+  background: var(--ink-tertiary);
+}
+
+.bar-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-note {
+  text-align: right;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.skips li {
+  display: flex;
+  gap: 10px;
+}
+
+.skips b,
+.top-sounds b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.skips b {
+  margin-left: auto;
+}
+
+/* A row per day and a square per hour; the names are in the first column */
+.heat {
+  display: grid;
+  grid-template-columns: 2.2em repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 0.7rem;
+  color: var(--ink-tertiary);
+}
+
+.heat i {
+  aspect-ratio: 1;
+  max-height: 22px;
+  width: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) calc(7% + var(--much) * 88%), transparent);
+}
+
+.heat i:hover {
+  outline: 2px solid var(--ink);
+}
+
+.heat-hour {
+  grid-column: span 6;
+  padding-top: 4px;
+}
+
+.top-sounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 6px;
+}
+
+.top-sounds li {
+  display: flex;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: hsl(var(--hue) var(--pad-low));
+  font-size: 0.84rem;
+}
+
+@media (max-width: 480px) {
+  .figures {
+    gap: 14px 24px;
+  }
+  .who-picks li {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+  }
+  .who-picks .bar {
+    grid-area: 2 / 2 / 3 / 4;
+  }
+  .who-picks .bar-value {
+    grid-area: 1 / 3;
+  }
+  .who-picks .bar-note {
+    grid-area: 3 / 2 / 4 / 4;
+    text-align: left;
+  }
+}
+
 /* Engine Log */
 .log-section {
   flex: none;
@@ -1990,6 +2327,7 @@ a:focus-visible,
 
 .queue-modes {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 14px;
   border-top: 1px solid var(--hairline);
@@ -2034,7 +2372,7 @@ a:focus-visible,
 }
 
 /* The browser's own select arrow sits against the edge: ours has room, like the buttons. */
-#introSelect {
+select.select {
   appearance: none;
   max-width: 100%;
   height: 36px;
@@ -2063,7 +2401,7 @@ a:focus-visible,
   min-width: 40px;
 }
 
-#introSelect:hover {
+select.select:hover {
   border-color: var(--hairline-strong);
 }
 
@@ -2145,6 +2483,10 @@ a:focus-visible,
   padding: 8px;
 }
 
+#dockArt[hidden] + .queue-main {
+  margin-left: 10px;
+}
+
 /* How far the song is, along the top edge */
 .dock-song::before {
   content: "";
@@ -2211,8 +2553,10 @@ a:focus-visible,
     grid-template-columns: 44px minmax(0, 1fr) auto auto;
     gap: 0 12px;
   }
-  .queue-item .queue-cover {
+  .queue-item > :first-child {
     grid-row: 1 / 3;
+  }
+  .queue-item .queue-cover {
     width: 44px;
     height: 44px;
   }
@@ -2336,6 +2680,11 @@ a:focus-visible,
   .dock {
     bottom: calc(var(--nav) + 8px);
   }
+  /* The chat fills the screen, with the field you type in right above the player. */
+  #view-discord {
+    height: calc(100dvh - var(--nav) - 166px);
+    min-height: 410px;
+  }
   /* The lyrics take the screen: only the title and the buttons stay below them. */
   .stage.show-lyrics {
     --h: max(320px, calc(100dvh - var(--nav) - 290px));
@@ -2389,6 +2738,7 @@ a:focus-visible,
     min-height: 0;
   }
   .queue-list,
+  .stats:not([hidden]),
   .sound-grid {
     flex: 1;
     min-height: 0;
@@ -2401,41 +2751,5 @@ a:focus-visible,
   #view-settings {
     overflow-y: auto;
     padding-right: 8px;
-  }
-}
-
-/* Larger screens: both columns grow with the window. The player as far as the height lets
-   it, so the page still fits, and everything else keeps its proportion to it. */
-@media (min-width: 1441px) {
-  :root {
-    --player: clamp(380px, min(380px + (100vw - 1440px) * 0.4, 100dvh - 400px), 640px);
-    --page: calc(112px + var(--player) * 2.6526); /* 1120px at its smallest */
-  }
-  .topbar-inner,
-  .workspace {
-    max-width: var(--page);
-  }
-  #webQueueForm {
-    max-width: calc(var(--player) * 1.368);
-  }
-  .workspace {
-    grid-template-columns: var(--player) minmax(0, 1fr);
-  }
-  .stage {
-    --h: var(--player);
-    --from: calc(var(--player) * 0.2 + 94px);
-    --to: calc(var(--player) * 0.2 + 24px);
-  }
-  .waveform {
-    height: calc(var(--player) * 0.2);
-  }
-  .wave-bar {
-    width: calc(var(--player) / 127);
-  }
-  .lyrics p {
-    font-size: calc(var(--player) * 0.0442);
-  }
-  .track-title {
-    font-size: clamp(1.25rem, var(--player) * 0.05, 1.6rem);
   }
 }

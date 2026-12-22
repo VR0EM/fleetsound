@@ -21,8 +21,51 @@ export function loadState(path) {
   }
 }
 
+/** Writes `text` in one go: a crash halfway never leaves half a file. */
+function replaceFile(path, text) {
+  fs.writeFileSync(`${path}.tmp`, text);
+  fs.renameSync(`${path}.tmp`, path);
+}
+
 /**
- * Saves what source.persistent() returns (the queue, settings and diary) a few seconds
+ * The history: a line of JSON for every song and sound, added at the end. A year of them is
+ * some 10 MB, too much to write anew after every song like the rest of what is saved.
+ */
+export function openHistory(path, eventBus) {
+  let warned = false;
+  const attempt = (write) => {
+    try {
+      write();
+    } catch (err) {
+      if (!warned) eventBus.log('engine', `Could not save the history to ${path}: ${err.message}`, 'warn');
+      warned = true;
+    }
+  };
+  return {
+    load() {
+      let text;
+      try {
+        text = fs.readFileSync(path, 'utf8');
+      } catch (err) {
+        if (err.code !== 'ENOENT') eventBus.log('engine', `Could not read the history ${path}: ${err.message}`, 'warn');
+        return [];
+      }
+      return text.split('\n').flatMap((line) => {
+        try {
+          return [JSON.parse(line)];
+        } catch {
+          return []; // empty, or cut off when the disk was full
+        }
+      });
+    },
+    // The line break goes first: after a line that was cut off, the next one is still whole.
+    add: (entry) => attempt(() => fs.appendFileSync(path, `\n${JSON.stringify(entry)}`)),
+    replace: (entries) => attempt(() => replaceFile(path, entries.map((entry) => JSON.stringify(entry)).join('\n'))),
+  };
+}
+
+/**
+ * Saves what source.persistent() returns (the queue, settings and profiles) a few seconds
  * after it changes, so a restart or an update picks up where it left off. flush() saves now and stops.
  */
 export function keepState(source, eventBus, path, { delayMs = 5000 } = {}) {
@@ -36,9 +79,7 @@ export function keepState(source, eventBus, path, { delayMs = 5000 } = {}) {
     const next = JSON.stringify(source.persistent());
     if (next === saved) return;
     try {
-      // Write then rename, so a crash mid-write never leaves half a file.
-      fs.writeFileSync(`${path}.tmp`, next);
-      fs.renameSync(`${path}.tmp`, path);
+      replaceFile(path, next);
       saved = next;
     } catch (err) {
       if (!warned) eventBus.log('engine', `Could not save the queue to ${path}: ${err.message}`, 'warn');
@@ -47,7 +88,7 @@ export function keepState(source, eventBus, path, { delayMs = 5000 } = {}) {
   }
 
   const unsubscribe = eventBus.subscribe((event) => {
-    if (['state', 'profiles', 'sound', 'sounds'].includes(event) && !timer) timer = setTimeout(save, delayMs);
+    if (['state', 'profiles', 'sound', 'sounds', 'features', 'notes', 'playlists'].includes(event) && !timer) timer = setTimeout(save, delayMs);
   });
 
   return {

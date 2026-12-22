@@ -1,24 +1,28 @@
 import { UserError } from './core/errors.js';
+import { songName } from './core/titles.js';
 
 /**
- * What each person keeps: an intro sound that plays when they join the voice channel, and
- * their favourite songs. Saved in STATE_PATH, by Discord user id, so a new nickname loses
- * nothing and taking someone else's gets nothing. `who` is { id, name }, or just a name
- * where there is no id (the simulation).
+ * What each person keeps: an intro sound that plays when they join the voice channel, an
+ * outro for when they leave, and their favourite songs. Saved in STATE_PATH, by Discord
+ * user id, so a new nickname loses nothing and taking someone else's gets nothing. `who`
+ * is { id, name }, or just a name where there is no id (the simulation).
  */
 
 const MAX_FAVORITES = 500;
 
 /** How a song is recognised: its link, or its artist and title. */
 export function songKey(track) {
-  return /^https:\/\//.test(track.sourceUrl ?? '') ? track.sourceUrl : `${track.artist}|${track.title}`.toLowerCase();
+  return /^https:\/\//.test(track.sourceUrl ?? '') ? track.sourceUrl : songName(track);
 }
+
+/** What is kept of a song, in someone's favourites or a playlist. */
+export const savedSong = ({ title, artist, duration, thumbnail, sourceUrl }) => ({ title, artist, duration, thumbnail, sourceUrl });
 
 // Never the name of someone with an account: a nickname is theirs to choose, another's id included.
 const keyOf = (who) => (typeof who === 'string' ? who : who?.id ?? '');
 
 export class Profiles {
-  #people = new Map(); // id (or name) → { intro, favorites: [{ title, artist, duration, thumbnail, sourceUrl }] }
+  #people = new Map(); // id (or name) → { intro, outro, favorites: [{ title, artist, duration, thumbnail, sourceUrl }] }
 
   constructor({ eventBus }) {
     this.eventBus = eventBus;
@@ -28,7 +32,8 @@ export class Profiles {
     if (!saved || typeof saved !== 'object') return;
     for (const [key, p] of Object.entries(saved)) {
       const favorites = Array.isArray(p?.favorites) ? p.favorites.filter((f) => typeof f?.title === 'string') : [];
-      this.#people.set(key, { intro: typeof p?.intro === 'string' ? p.intro : null, favorites });
+      const sound = (value) => (typeof value === 'string' ? value : null);
+      this.#people.set(key, { intro: sound(p?.intro), outro: sound(p?.outro), favorites });
     }
   }
 
@@ -37,7 +42,7 @@ export class Profiles {
   }
 
   /**
-   * For the Web UI: intros and which songs are liked (as keys). Only `who`'s own in
+   * For the Web UI: intros, outros and which songs are liked (as keys). Only `who`'s own in
    * production, as they are nobody else's business; everyone's in the simulation.
    */
   summary(who = null) {
@@ -45,13 +50,13 @@ export class Profiles {
     return Object.fromEntries(
       [...this.#people]
         .filter(([key]) => !who || key === own)
-        .map(([key, p]) => [key, { intro: p.intro, liked: p.favorites.map(songKey) }])
+        .map(([key, p]) => [key, { intro: p.intro, outro: p.outro, liked: p.favorites.map(songKey) }])
     );
   }
 
   #person(who) {
     const key = keyOf(who);
-    if (!this.#people.has(key)) this.#people.set(key, { intro: null, favorites: [] });
+    if (!this.#people.has(key)) this.#people.set(key, { intro: null, outro: null, favorites: [] });
     return this.#people.get(key);
   }
 
@@ -59,21 +64,23 @@ export class Profiles {
     this.eventBus.emit('profiles');
   }
 
-  intro(who) {
-    return this.#people.get(keyOf(who))?.intro ?? null;
+  /** `which`: 'intro' or 'outro'. */
+  intro(who, which = 'intro') {
+    return this.#people.get(keyOf(who))?.[which] ?? null;
   }
 
-  setIntro(who, sound) {
-    this.#person(who).intro = sound;
+  setIntro(who, sound, which = 'intro') {
+    this.#person(who)[which] = sound;
     this.#changed();
   }
 
-  /** A sound was removed from the soundboard: it is nobody's intro any more. */
+  /** A sound was removed from the soundboard: it is nobody's intro or outro any more. */
   forgetSound(sound) {
     let changed = false;
     for (const p of this.#people.values()) {
-      if (p.intro === sound) {
-        p.intro = null;
+      for (const which of ['intro', 'outro']) {
+        if (p[which] !== sound) continue;
+        p[which] = null;
         changed = true;
       }
     }
@@ -99,8 +106,7 @@ export class Profiles {
     const index = person.favorites.findIndex((f) => songKey(f) === key);
     if (index === -1) {
       if (person.favorites.length >= MAX_FAVORITES) throw new UserError(`You have ${MAX_FAVORITES} favourites: unlike one first.`);
-      const { title, artist, duration, thumbnail, sourceUrl } = track;
-      person.favorites.push({ title, artist, duration, thumbnail, sourceUrl });
+      person.favorites.push(savedSong(track));
     } else {
       person.favorites.splice(index, 1);
     }
