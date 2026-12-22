@@ -302,6 +302,9 @@ el('npArt').addEventListener('load', ({ target }) => target.classList.toggle('wi
 // A small picture that is gone leaves its quiet background, not a broken-image icon.
 document.addEventListener('error', ({ target }) => target.matches?.('.queue-item .queue-cover, .face') && target.replaceWith(Object.assign(document.createElement('span'), { className: target.className })), true);
 
+/** Out of voice, whoever is signed in can bring FleetSound to their own channel. */
+const mayJoin = () => latestState?.voiceChannel.connected === false && Boolean(viewer?.id || latestState.mode === 'simulation');
+
 /** The clock: the waveform and the times (every tick, not only on changes). */
 function renderProgress(track) {
   const at = seekAt ?? track?.elapsed ?? 0;
@@ -309,7 +312,7 @@ function renderProgress(track) {
   document.documentElement.style.setProperty('--played', ratio);
   bars.el.forEach((bar, i) => bar.classList.toggle('played', i < ratio * BAR_COUNT));
   const seek = el('seek');
-  seek.hidden = !track && latestState?.voiceChannel.connected === false; // the join button takes its place
+  seek.hidden = !track && mayJoin(); // the join button takes its place
   seek.setAttribute('aria-disabled', String(!track?.duration));
   seek.setAttribute('aria-valuemax', track?.duration ?? 0);
   seek.setAttribute('aria-valuenow', Math.round(at));
@@ -374,10 +377,10 @@ function renderEngine(engine) {
   const by = track?.origin === 'spotify_connect' ? '<span class="by">via Spotify Connect</span>' : track && `<span class="by">${face(track.requestedBy)}<span>${escapeHtml(track.requestedBy)}</span></span>`;
   const line = track
     ? `<span class="artist">${escapeHtml(track.artist)}</span>${by}`
-    : !vc.connected && engine.queue.length ? `${plural(engine.queue.length, 'song')} waiting` : 'Add a track to get started';
+    : !vc.connected && engine.queue.length ? `${plural(engine.queue.length, 'song')} waiting`
+      : !vc.connected && !mayJoin() ? 'Use /join in Discord to bring FleetSound to your channel' : 'Add a track to get started';
   if (line !== lastArtistLine) el('npArtist').innerHTML = lastArtistLine = line;
-  // Out of voice: whoever is signed in can bring FleetSound to their own channel.
-  el('joinBtn').hidden = vc.connected || !(viewer?.id || engine.mode === 'simulation');
+  el('joinBtn').hidden = !mayJoin();
   showDock();
 
   for (const btn of document.querySelectorAll('[data-player-action="toggle"]')) {
@@ -707,6 +710,8 @@ el('joinBtn').addEventListener('click', async () => {
   if (res.ok) say();
 });
 
+el('voiceIndicator').addEventListener('click', () => say(el('voiceIndicator').title)); // who is listening, where nothing hovers
+
 el('quickSpotifyBtn').addEventListener('click', () => {
   spotifyAction(latestState?.spotify.playing ? 'stop' : 'start');
 });
@@ -736,11 +741,15 @@ function seekTo(seconds, { wait = 0, hold = false } = {}) {
   renderProgress(track);
   clearTimeout(seekTimer);
   if (hold) return;
-  seekTimer = setTimeout(() => {
+  seekTimer = setTimeout(async () => {
+    const before = track.elapsed;
     track.elapsed = seekAt;
     stateAt = performance.now();
     seekAt = null;
-    apiPost('/api/player/control', { action: 'seek', value: track.elapsed, actor: 'Web UI' });
+    const res = await apiPost('/api/player/control', { action: 'seek', value: track.elapsed, actor: 'Web UI' });
+    if (res.ok !== false) return;
+    track.elapsed = before; // refused (Spotify is only moved in its own app): back to where it is
+    renderProgress(latestState?.currentTrack);
   }, wait);
 }
 /** Ten seconds back or ahead; quick presses add up to one jump. */
@@ -837,7 +846,7 @@ el('webQueueForm').addEventListener('submit', (e) => {
 async function addToQueue(query) {
   const input = el('webQueueInput');
   closeSuggestions();
-  if (!query) return;
+  if (!query || input.readOnly) return; // still busy with the one before
   input.value = query;
   input.readOnly = true;
   if (await add(query)) input.value = ''; // what was typed stays when it failed
@@ -916,6 +925,7 @@ el('webQueueInput').addEventListener('keydown', (e) => {
     const step = e.key === 'ArrowDown' ? 1 : -1;
     highlightSuggestion(Math.max(-1, Math.min(suggestions.length - 1, suggestAt + step)));
   } else if (e.key === 'Escape') {
+    e.stopPropagation(); // the first one only closes the list, the next one leaves the field
     closeSuggestions();
   }
 });
@@ -930,7 +940,8 @@ el('suggestList').addEventListener('mousedown', (e) => {
 el('queueList').addEventListener('click', (e) => {
   const quickBtn = e.target.closest('[data-quick-add]');
   if (quickBtn) {
-    add(quickBtn.dataset.quickAdd);
+    quickBtn.disabled = true; // one song per click, however long it takes
+    add(quickBtn.dataset.quickAdd).then(() => (quickBtn.disabled = false));
     return;
   }
   if (e.target.closest('[data-q-favorites]')) {
@@ -958,7 +969,8 @@ el('queueList').addEventListener('pointerdown', (e) => {
   e.preventDefault();
   dragging = grip.closest('.queue-item');
   dragging.classList.add('dragging');
-  grip.setPointerCapture(e.pointerId);
+  // By the list, not the grip: that one moves along with its row, and loses the pointer by it.
+  el('queueList').setPointerCapture(e.pointerId);
 });
 
 el('queueList').addEventListener('pointermove', (e) => {
@@ -975,16 +987,26 @@ el('queueList').addEventListener('pointermove', (e) => {
   for (const near of [dragging.previousElementSibling, dragging.nextElementSibling]) near?.scrollIntoView({ block: 'nearest' });
 });
 
-function endDrag() {
+/** Shows the queue as the server has it. */
+function redrawQueue() {
+  lastQueueKey = null;
+  if (latestState) renderEngine(latestState);
+}
+
+el('queueList').addEventListener('pointerup', () => {
   if (!dragging) return;
   const row = dragging;
   dragging = null;
   row.classList.remove('dragging');
   lastQueueKey = null; // show the server's order once it answers
-  apiPost('/api/queue/move', { id: row.dataset.id, to: upcoming().indexOf(row) });
-}
-el('queueList').addEventListener('pointerup', endDrag);
-el('queueList').addEventListener('pointercancel', endDrag);
+  apiPost('/api/queue/move', { id: row.dataset.id, to: upcoming().indexOf(row) }).then((res) => res.ok || redrawQueue());
+});
+// Always comes last. Still dragging then? The browser took the pointer away: nothing moves.
+el('queueList').addEventListener('lostpointercapture', (e) => {
+  if (!dragging || e.target !== el('queueList')) return;
+  dragging = null;
+  redrawQueue();
+});
 
 el('queueList').addEventListener('keydown', (e) => {
   const grip = e.target.closest('[data-q-grip]');
@@ -1081,8 +1103,13 @@ async function loadLyrics() {
   const box = el('lyrics');
   box.innerHTML = id ? '<p class="lyrics-note">Looking for lyrics…</p>' : '<p class="lyrics-note">Nothing playing.</p>';
   if (!id) return;
-  const res = await fetch('/api/lyrics').then((r) => r.json()).catch(() => ({}));
-  if (res.trackId !== lyricsFor) return; // the song changed meanwhile
+  const res = await fetch('/api/lyrics').then((r) => r.json()).catch(() => null);
+  if (!res?.ok && id === lyricsFor) {
+    lyricsFor = undefined; // asked again with the next change, or once the connection is back
+    box.innerHTML = '<p class="lyrics-note">Could not load the lyrics.</p>';
+    return;
+  }
+  if (res?.trackId !== lyricsFor) return; // the song changed meanwhile
   lyricLines = res.lines ?? [];
   box.innerHTML = lyricLines.length
     ? lyricLines.map((l) => `<p data-at="${l.at}">${escapeHtml(l.text)}</p>`).join('')
@@ -1394,6 +1421,7 @@ function connectEvents() {
     profiles = next;
     renderMine();
   });
+  on('notice', ({ text }) => say(text));
   on('listeners', (listeners) => renderListen({ ...latestListen, listeners }));
   on('discord', renderDiscordMessages);
   on('log', prependLog);

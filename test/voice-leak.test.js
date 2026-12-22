@@ -10,14 +10,20 @@ import { VoiceOutput } from '../src/adapters/voiceOutput.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pipes = () => process.getActiveResourcesInfo().filter((r) => /Pipe/.test(r)).length;
+function finish(output, dir) {
+  output.disconnect();
+  output.player.stop(true); // its clock would keep the test running
+  fs.rmSync(dir, { recursive: true });
+}
 
-it('a seek or skip lets go of the old ffmpeg, its pipes included', async () => {
+it('a seek or skip lets go of the old ffmpeg, its pipes included', async (t) => {
   // An "ffmpeg" that always has more audio, as a real one has in the middle of a song.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-'));
   const ffmpegPath = path.join(dir, 'ffmpeg');
   fs.writeFileSync(ffmpegPath, '#!/bin/sh\nexec cat /dev/zero\n', { mode: 0o755 });
   const ytDlp = { stream: () => ({ stdout: new PassThrough(), kill() {} }) };
   const output = new VoiceOutput({ ytDlp, eventBus: new EventBus(), ffmpegPath });
+  t.after(() => finish(output, dir));
   const voiceAdapterCreator = () => ({ sendPayload: () => true, destroy() {} });
   output.connect({ id: '1', name: 'lounge', guild: { id: 'leak', voiceAdapterCreator } }).catch(() => {});
 
@@ -27,7 +33,23 @@ it('a seek or skip lets go of the old ffmpeg, its pipes included', async () => {
   for (let i = 1; i <= 10; i += 1) await output.play({ id: 'a' }, { offset: i });
   await sleep(500);
   assert.ok(pipes() <= before, `${pipes()} pipes open after 10 seeks, ${before} before them`);
-  output.disconnect();
-  output.player.stop(true); // its clock would keep the test running
-  fs.rmSync(dir, { recursive: true });
+});
+
+it('a sound that is cut off near its end lets go of its ffmpeg, its pipe included', async (t) => {
+  // An "ffmpeg" that is done already, with its last audio still waiting in the pipe.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetsound-'));
+  const ffmpegPath = path.join(dir, 'ffmpeg');
+  fs.writeFileSync(ffmpegPath, '#!/bin/sh\nexec head -c 280000 /dev/zero\n', { mode: 0o755 });
+  const output = new VoiceOutput({ ytDlp: {}, eventBus: new EventBus(), ffmpegPath });
+  t.after(() => finish(output, dir));
+  const voiceAdapterCreator = () => ({ sendPayload: () => true, destroy() {} });
+  output.connect({ id: '1', name: 'lounge', guild: { id: 'leak2', voiceAdapterCreator } }).catch(() => {});
+  const before = pipes();
+  for (let i = 0; i < 6; i += 1) {
+    output.playSound('x.ogg');
+    await sleep(120);
+    output.stopSounds();
+  }
+  await sleep(400);
+  assert.ok(pipes() <= before, `${pipes()} pipes open after 6 sounds, ${before} before them`);
 });

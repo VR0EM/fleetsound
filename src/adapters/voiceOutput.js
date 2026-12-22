@@ -125,6 +125,7 @@ export class VoiceOutput {
   #volume = 100;
   #soundVolume = 100;
   #bitrate = 64_000;
+  #paused = false; // asked to pause since the last play()
   #pending = null; // AbortController of a play() still buffering
   #onEnd = () => {};
   #onDisconnect = () => {};
@@ -272,7 +273,7 @@ export class VoiceOutput {
   }
 
   setBitrate(bitrate) {
-    if (!bitrate) return;
+    if (!bitrate || bitrate === this.#bitrate) return;
     this.#bitrate = bitrate;
     setOpusBitrate(this.#resource, bitrate);
     this.eventBus.log('voice', `Encoding Opus at ${Math.round(bitrate / 1000)} kbps (the channel's bitrate).`, 'info');
@@ -330,12 +331,12 @@ export class VoiceOutput {
   }
 
   /** Swap in new music; the processes of the old music go once the new one plays. */
-  #start(processes, audio, { live = false } = {}) {
+  #start(processes, audio, { live = false, paused = false } = {}) {
     this.#ensureResource();
     const previous = this.#processes;
     this.#processes = processes;
     // Only queue music that runs out by itself is the end of a track.
-    this.#mixer.setMusic(audio, { live, onEnd: live ? null : () => this.#onEnd() });
+    this.#mixer.setMusic(audio, { live, paused, onEnd: live ? null : () => this.#onEnd() });
     for (const child of previous) child.kill('SIGKILL');
   }
 
@@ -365,6 +366,7 @@ export class VoiceOutput {
     if (!this.#connection) throw new Error('not connected to a voice channel');
     this.#releaseSpotify();
     this.setVolume(volume);
+    this.#paused = false;
     this.#abortPending();
     const ticket = ++this.#ticket;
     const pending = new AbortController();
@@ -402,7 +404,7 @@ export class VoiceOutput {
     const previous = this.#current?.download;
     this.#current = { id: track.id, download };
     this.#release(previous);
-    this.#start(processes, audio);
+    this.#start(processes, audio, { paused: this.#paused });
     this.#heard = { id: track.id, offset };
   }
 
@@ -425,10 +427,12 @@ export class VoiceOutput {
   // With Spotify, pausing happens at the device (the mixer keeps reading it): leaving it
   // unread would stall the FIFO, and go-librespot cannot take commands while blocked.
   pause() {
+    this.#paused = true;
     this.#mixer.pauseMusic();
   }
 
   resume() {
+    this.#paused = false;
     this.#mixer.resumeMusic();
   }
 
@@ -441,7 +445,11 @@ export class VoiceOutput {
     ffmpeg.stderr.on('data', (chunk) => this.eventBus.log('ffmpeg', String(chunk).trim().slice(0, 300), 'warn'));
     const pcm = quiet(new PassThrough({ highWaterMark: FRAME_BYTES * 25 }));
     quiet(ffmpeg.stdout).pipe(pcm);
-    pcm.once('close', () => ffmpeg.kill('SIGKILL'));
+    // Its output too, for a sound that is cut off: nobody reads that pipe any more (see play).
+    pcm.once('close', () => {
+      ffmpeg.kill('SIGKILL');
+      ffmpeg.stdout.destroy();
+    });
     this.#mixer.addSound(pcm);
   }
 
@@ -462,7 +470,7 @@ export class VoiceOutput {
    */
   position(trackId) {
     if (this.#heard?.id !== trackId) return null;
-    return Math.max(0, this.#heard.offset + this.#mixer.musicSeconds - HEARD_AFTER_S);
+    return this.#heard.offset + Math.max(0, this.#mixer.musicSeconds - HEARD_AFTER_S);
   }
 
   stop() {

@@ -304,4 +304,5 @@ test('a Discord hiccup does not take an admin\'s rights away, leaving the server
   now = 210_000;
   answer = fail(10007);
   assert.equal(await admins.check('1'), false, 'left the server');
+  assert.equal(await new Admins({ role: '', fetchMember: fail(10007) }).check('1'), true, 'no role set: everyone');
 });

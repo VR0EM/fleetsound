@@ -52,11 +52,11 @@ export class Mixer extends Readable {
   /**
    * Play `stream` as the music, replacing what played. onEnd is called once when it has
    * been played to the end. `live` music (Spotify) can't be paused here: its device
-   * pauses itself, and it must never be left unread.
+   * pauses itself, and it must never be left unread. `paused` music waits for resumeMusic().
    */
-  setMusic(stream, { live = false, onEnd = null } = {}) {
+  setMusic(stream, { live = false, paused = false, onEnd = null } = {}) {
     this.#dropMusic();
-    const music = { stream, paused: false, live, onEnd };
+    const music = { stream, paused, live, onEnd };
     this.#music = music;
     this.#musicFrames = 0;
     stream.on('readable', this.#kick);

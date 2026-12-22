@@ -68,7 +68,7 @@ test('autoplay keeps going with an unplayed related song, after what people aske
 
 test('autoplay skips other uploads, covers and remixes of what just played', async () => {
   const e = engine();
-  const song = (title, artist) => ({ id: title, title, artist, duration: 200, requestedBy: 'x', streamInfo: { bitrate: '' } });
+  const song = (title, artist) => ({ id: title, title, artist, duration: 200, elapsed: 0, requestedBy: 'x', streamInfo: { bitrate: '' } });
   e.ytDlp.related = async () => [
     song('Golden Brown - The Stranglers (lyrics)', 'air lyrics'),
     song('Golden Brown X Love Story (slowed) Remix', 'FantasyCore'),

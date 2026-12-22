@@ -47,6 +47,16 @@ test('mixes sounds over the music at their own level, softly limited', async () 
   assert.ok(peak > 32700 && peak <= 32767, `bent below full scale, not wrapped: ${peak}`);
 });
 
+test('music put on while paused makes no sound until it is resumed', async () => {
+  const mixer = new Mixer();
+  mixer.read(FRAME_BYTES); // Discord is waiting for audio
+  mixer.setMusic(source(1000, 3), { paused: true });
+  assert.equal(await frame(mixer), null);
+  assert.equal(mixer.musicSeconds, 0);
+  mixer.resumeMusic();
+  assert.equal(await frame(mixer), 1000);
+});
+
 test('a paused song is not read, but sounds still play', async () => {
   const mixer = new Mixer({ soundGain: 1 });
   mixer.setMusic(source(1000, 20));

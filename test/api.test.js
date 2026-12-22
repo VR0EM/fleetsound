@@ -87,7 +87,7 @@ describe('HTTP API', () => {
       fetch(`${ctx.base}/api/sounds/upload?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': type }, body });
     assert.equal((await upload('bruh', 'x', 'text/plain')).status, 415, 'a cross-site form cannot upload');
     assert.equal((await upload('bruh', Buffer.alloc(5 * 1024 * 1024 + 1))).status, 413);
-    assert.equal((await upload('../bruh', 'x')).status, 400);
+    assert.equal((await upload('../bruh', 'x', 'application/ogg')).status, 400, 'an .ogg by its other name gets as far as its own name');
     assert.deepEqual(await upload('Bruh', 'x').then((r) => r.json()), { ok: true, name: 'bruh' });
 
     await ctx.post('/api/voice/connection', { connected: true });

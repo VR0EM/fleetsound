@@ -1,7 +1,8 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 
-import { Admins } from '../admins.js';
+import { Admins, isGone } from '../admins.js';
 import { UserError } from '../core/errors.js';
+import { escapeMarkdown } from './discordAdapter.js';
 
 /** Slash commands registered in the guild. /jam stays in the Spotify app. */
 export const COMMANDS = [
@@ -63,6 +64,7 @@ const NO_VOICE_NEEDED = new Set(['queue', 'nowplaying', 'recap', 'soundboard', '
 // Commands whose answer only matters to whoever used them: no message in the channel.
 const QUIET = new Set(['sound', 'intro', 'like', 'help']);
 const NO_MENTIONS = { parse: [] }; // track titles must never ping @everyone
+const UNKNOWN_MESSAGE = 10008; // Discord's code for a message that was deleted
 const COLORS = { queue: 0xe8e6e3, spotify: 0x1db954, error: 0xed4245 };
 
 /** A neutral card from DiscordAdapter as Discord embed data. */
@@ -238,7 +240,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
         try {
           await panel.message.edit(payload);
           return;
-        } catch {
+        } catch (err) {
+          if (err.code !== UNKNOWN_MESSAGE) {
+            panel.key = null; // a hiccup: the panel is still there, and brought up to date with the next change
+            throw err;
+          }
           panel.message = null; // someone deleted it: post a fresh one below
         }
       }
@@ -262,18 +268,28 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
 
   eventBus.subscribe((event, state) => {
     if (event === 'state' && panelKey(state) !== panel.key && !panel.timer) panel.timer = setTimeout(renderPanel, 250);
-    if (event === 'recap') postRecap(state);
+    // When FleetSound leaves, the session's set; and when a song would not play, that it didn't.
+    if (event === 'recap') post(toEmbed(discord.recapCard(state)));
+    if (event === 'notice') post(toEmbed({ description: escapeMarkdown(state.text) }, { error: true }));
   });
 
-  // When FleetSound leaves, the session's set goes to the channel where it was used, silently.
-  async function postRecap(recap) {
-    await panel.channel?.send({ embeds: [toEmbed(discord.recapCard(recap))], allowedMentions: NO_MENTIONS, flags: MessageFlags.SuppressNotifications })
-      .catch((err) => eventBus.log('discord', `Could not post the recap: ${err.message}`, 'warn'));
+  /** A card in the channel where FleetSound was last used, silently. */
+  async function post(embed) {
+    await panel.channel?.send({ embeds: [embed], allowedMentions: NO_MENTIONS, flags: MessageFlags.SuppressNotifications })
+      .catch((err) => eventBus.log('discord', `Could not post in #${panel.channel.name}: ${err.message}`, 'warn'));
   }
 
   const admins = new Admins({
     role: config.adminRole,
-    fetchMember: (userId) => client.guilds.cache.get(config.discordGuildId).members.fetch({ user: userId, force: true }),
+    async fetchMember(userId) {
+      const { members } = client.guilds.cache.get(config.discordGuildId);
+      try {
+        return await members.fetch({ user: userId, force: true });
+      } catch (err) {
+        if (isGone(err)) members.cache.delete(userId); // no longer in the server: nor are their roles
+        throw err;
+      }
+    },
   });
 
   // --- Discord events ------------------------------------------------------------------
@@ -292,7 +308,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
           return member && { id: member.id, name: member.displayName, avatar: member.displayAvatarURL({ size: 64 }) };
         },
         isAdmin: (userId) => admins.check(userId),
-        meet: (userId) => guild.members.fetch(userId), // known from then on, for their roles
+        meet: (userId) => admins.check(userId), // so their roles, which sees() goes by, are of this minute
         sees: (userId) => {
           const channel = client.channels.cache.get(output.connectedChannelId);
           return !channel || seesChannel(channel, userId);
@@ -312,6 +328,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
       if (!after.channelId && engine.voiceChannel.connected && !output.connecting) engine.leaveVoice('Disconnected from Discord');
       else if (after.channelId && after.channelId !== before.channelId) {
         engine.joinVoice(after.channel.name);
+        output.setBitrate(after.channel.bitrate);
         setImmediate(syncListeners); // moved by someone: count who is in the new channel
       }
     }
@@ -405,6 +422,11 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     if (refusal) return ephemeral(refusal);
 
     panel.channel = interaction.channel;
+    /** Refusals and mistakes are only shown to whoever made them. */
+    const refuse = async (description) => {
+      await interaction.deleteReply().catch(() => {});
+      await interaction.followUp({ embeds: [toEmbed({ description }, { error: true })], flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
+    };
     // Acknowledged to Discord while the command already runs, not before it (a round trip saved).
     const deferring = interaction.deferReply(QUIET.has(name) ? { flags: MessageFlags.Ephemeral } : {});
     try {
@@ -420,12 +442,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
         deferring,
       ]);
 
-      if (!res.ok) {
-        // Refusals and mistakes are only shown to whoever made them.
-        await interaction.deleteReply().catch(() => {});
-        await interaction.followUp({ embeds: [toEmbed({ description: res.reply }, { error: true })], flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
-        return;
-      }
+      if (!res.ok) return await refuse(res.reply);
       if (QUIET.has(name)) {
         // Only for whoever asked: as a card when there is one (/help), else one line.
         await interaction.editReply(res.card ? { embeds: [toEmbed(res.card)], allowedMentions: NO_MENTIONS } : { content: res.reply, allowedMentions: NO_MENTIONS });
@@ -436,7 +453,7 @@ export async function startDiscordGateway({ config, engine, discord, output, eve
     } catch (err) {
       eventBus.log('discord', `/${name} failed: ${err.message}`, 'error');
       await deferring.catch(() => {}); // a reply can only be edited once it was deferred
-      await interaction.editReply({ embeds: [toEmbed({ description: `Something went wrong: ${err.message}` }, { error: true })], allowedMentions: NO_MENTIONS }).catch(() => {});
+      await refuse(err instanceof UserError ? err.message : `Something went wrong: ${err.message}`).catch(() => {});
     }
   }
 

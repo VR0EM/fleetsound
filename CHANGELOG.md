@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.2 (2026-12-22)
+
+- **Autoplay keeps going.** It fell silent when someone removed its pick, YouTube refused it, or one lookup failed; now it takes the next one it found, or looks again. After a restart it no longer picks what just played.
+- **Stop means stop.** Skipping the last song and stopping right after could start autoplay two seconds later.
+- **A song that won't play says so,** in the web remote and in Discord, instead of just disappearing. Refused songs from earlier no longer turn up again after you stopped, cleared the queue or left.
+- **Dragging a song** and letting go beside the queue no longer freezes the list on that screen.
+- **Tapping Add twice** adds the song once.
+- **On a phone:** tap the channel's name to see who is listening, and the page no longer zooms in when you search on an iPhone.
+- **In Discord:** a channel FleetSound can't join is told only to whoever asked; the now-playing panel survives a hiccup at Discord instead of leaving a dead one behind; moved to a channel with better sound, FleetSound uses it; and a new song always goes after the ones already waiting.
+- **Recaps count right:** a song on repeat counts every time, an interrupted one only once.
+- **Smaller repairs:** seeking while paused makes no sound; lyrics that failed to load are asked for again; moving through a song while Spotify plays no longer makes the bar jump; Escape in the search field closes the suggestions first; *Played earlier* survives a restart; `.ogg` files upload from every system; stopping FleetSound saves the queue even while Discord is out of reach; a sound that is cut off no longer stays in memory; someone who loses access to a voice channel stops seeing who is in it within a minute or two.
+
 ## 1.3.1 (2026-12-22)
 
 A security release: please update. Each of these needed someone who can already use FleetSound, except the lyrics, which anyone can add to LRCLIB.

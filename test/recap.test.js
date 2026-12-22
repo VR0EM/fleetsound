@@ -33,6 +33,38 @@ test('notes songs that played, marks skips, and ignores blips', () => {
   ]);
 });
 
+test('a song on repeat counts every time it played', () => {
+  const { diary } = setup();
+  diary.observe(state(track('a', 0)));
+  for (let i = 0; i < 3; i += 1) {
+    diary.heard({ id: 'a', elapsed: 199 });
+    diary.observe(state(track('a', 0))); // starts over
+  }
+  diary.observe(state(track('b', 0)));
+  assert.deepEqual(diary.plays.map((p) => [p.title, p.played, p.skipped]), Array(3).fill(['Song a', 199, false]));
+  assert.equal(diary.week().onRepeat.count, 3);
+});
+
+test('a song that was interrupted and goes on is one play', () => {
+  const { diary } = setup();
+  diary.observe(state(track('a', 60)));
+  diary.observe(state(null, false)); // /leave
+  assert.equal(diary.week().seconds, 60);
+  diary.observe(state(track('a', 60))); // back, where it was
+  diary.observe(state(track('spotify', 30))); // Spotify came between
+  diary.observe(state(track('a', 62)));
+  diary.observe(state(track('a', 199)));
+  diary.observe(state(track('b', 0)));
+  assert.deepEqual(diary.plays.map((p) => [p.title, p.played, p.skipped]), [['Song spotify', 30, true], ['Song a', 199, false]]);
+
+  diary.observe(state(track('b', 30))); // skipped, then back to it from the start: twice
+  diary.observe(state(track('c', 0)));
+  diary.observe(state(track('b', 0)));
+  diary.observe(state(track('b', 40)));
+  diary.observe(state(null));
+  assert.deepEqual(diary.plays.slice(2).map((p) => [p.title, p.played]), [['Song b', 30], ['Song b', 40]]);
+});
+
 test('leaving the voice channel posts the session recap, only for a real set', () => {
   const { diary, recaps, tick } = setup();
   diary.observe(state(null));

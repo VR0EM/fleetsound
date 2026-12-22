@@ -113,9 +113,9 @@ async function readBody(req) {
   return body;
 }
 
-/** An uploaded sound: raw audio bytes. Only audio or video types, so no cross-site form can post one. */
+/** An uploaded sound: raw audio bytes. Only types that no cross-site form can post (some systems call .ogg an application). */
 async function readUpload(req) {
-  if (!/^(audio|video)\//.test(String(req.headers['content-type'] || ''))) {
+  if (!/^((audio|video)\/|application\/(ogg|octet-stream)\b)/.test(String(req.headers['content-type'] || ''))) {
     throw Object.assign(new UserError('Upload an audio file.'), { statusCode: 415 });
   }
   const chunks = [];
@@ -206,7 +206,7 @@ export async function createApp(config, { sseHeartbeatMs = 25_000 } = {}) {
   });
   // These go to every open Web UI, turned into text once for all who see the same. The other
   // events (who arrived, a session's recap) stay inside FleetSound.
-  const SHARED_EVENTS = new Set(['tick', 'levels', 'sounds', 'sound', 'listeners', ...(config.mode === 'simulation' ? ['discord'] : [])]);
+  const SHARED_EVENTS = new Set(['tick', 'levels', 'sounds', 'sound', 'listeners', 'notice', ...(config.mode === 'simulation' ? ['discord'] : [])]);
   eventBus.subscribe((event, payload) => {
     if (!sseClients.size) return;
     const line = (data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;

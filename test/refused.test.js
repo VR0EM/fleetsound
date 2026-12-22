@@ -13,6 +13,8 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 async function setup(works) {
   const eventBus = new EventBus();
   const played = [];
+  const notices = [];
+  eventBus.subscribe((event, payload) => event === 'notice' && notices.push(payload.text));
   const output = {
     live: true, onEnd() {}, playSpotify() {}, preload() {}, setVolume() {}, pause() {}, resume() {}, stop() {}, disconnect() {}, isAudible: () => true,
     async play(track) { played.push(track.id); if (!works(track)) throw new Error('YouTube kept refusing the download'); },
@@ -21,7 +23,7 @@ async function setup(works) {
   engine = new AudioEngine({ eventBus, ytDlp, spotify: new SpotifyLive(eventBus), output });
   engine.joinVoice('#music');
   engine.queue = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, title: id, artist: 'x', duration: 200, elapsed: 0, requestedBy: 'Sam', streamInfo: {} }));
-  return { eventBus, played };
+  return { eventBus, played, notices };
 }
 const waiting = () => engine.queue.map((t) => t.id).join('');
 
@@ -42,13 +44,30 @@ it('three refusals in a row stop the music with the queue whole, and play tries 
   assert.equal(waiting(), 'bcde');
 });
 
-it('a single song that is gone is passed over', async () => {
-  await setup((t) => !'ac'.includes(t.id));
+it('a single song that is gone is passed over, and people are told', async () => {
+  const { notices } = await setup((t) => !'ac'.includes(t.id));
   engine.resume('Sam');
   await settled();
   assert.equal(engine.currentTrack.id, 'b');
+  assert.deepEqual(notices, ['Could not play "a", so it was passed over: YouTube kept refusing the download.']);
   engine.skip('Sam');
   await settled();
   assert.equal(engine.currentTrack.id, 'd');
   assert.equal(waiting(), 'e');
+});
+
+it('songs that would not play stay gone after a stop, a clear or leaving', async () => {
+  for (const end of ['stop', 'clearQueue', 'leaveVoice']) {
+    await setup((t) => !'abx'.includes(t.id)); // two refusals, then "c" waits to be heard
+    engine.queue = engine.queue.slice(0, 2);
+    engine.resume('Sam');
+    await settled();
+    engine[end]();
+    engine.joinVoice('#music');
+    engine.queue = [{ ...engine.queue[0], id: 'x', title: 'x', duration: 200, elapsed: 0, requestedBy: 'Sam', streamInfo: {} }];
+    engine.resume('Sam');
+    await settled();
+    assert.equal(waiting(), '', `${end}: "a" and "b" came back`);
+    if (end !== 'leaveVoice') engine.destroy();
+  }
 });

@@ -26,7 +26,7 @@
       </div>
 
       <div class="topbar-right">
-        <div class="status-pill" id="voiceIndicator" role="group" title="Voice channel status">
+        <button class="status-pill" id="voiceIndicator" type="button" title="Voice channel status">
           <svg class="status-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5 6 9H3v6h3l5 4V5z" />
             <path class="status-waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
@@ -34,7 +34,7 @@
           </svg>
           <span id="voiceStatusText">#music-lounge</span>
           <span class="faces" id="faces"></span>
-        </div>
+        </button>
 
         <button class="icon-btn" id="helpBtn" type="button" aria-label="Commands and shortcuts" title="Commands and shortcuts">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -205,7 +205,7 @@
             aria-expanded="false"
             aria-controls="suggestList"
             aria-label="Search a track, YouTube link or Spotify link"
-            placeholder="Search a track, YouTube URL, or Spotify link..."
+            placeholder="Search, or paste a link"
             autocomplete="off"
           />
           <button type="submit" class="btn-subtle">Add</button>

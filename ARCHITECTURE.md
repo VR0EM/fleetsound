@@ -55,7 +55,7 @@ The engine treats Spotify as a device that *reports* what happens (`playing`, `p
 - **One stream, mixed.** Discord plays one resource for as long as FleetSound is in the channel: the `Mixer` (`src/adapters/mixer.js`). It takes the music (a song or Spotify Connect) and up to three soundboard sounds, applies the music's volume and the soundboard's own volume (0–200%), and hands out 20 ms frames. Sounds are evened out to −16 LUFS while songs from YouTube measured around −6 to −8 LUFS, so at 100% sounds get +6 dB (about as loud as the music) and 200% doubles that; the music is never turned down for them. A soft limiter bends peaks of sounds over music below full scale instead of clipping them; music on its own never goes through it. A new song or a seek swaps the music under it. With nothing to play it hands out nothing, so FleetSound stops speaking; pausing a song simply stops reading it, while sounds go on.
 - **Live levels.** Right before the player, a pass-through runs a small FFT and reports 24 band levels about 23 times a second. The player pulls audio at playback pace, so the web remote's bars follow what people hear.
 - **Listen along.** The meter also hands each chunk to a `Broadcast`, which runs one `ffmpeg` (PCM to 192 kbps MP3) while at least one browser has `/api/listen` open, and none otherwise. Pauses and gaps are filled with silence so browsers keep the stream. Listeners hear what the channel hears, sounds and volume included. A listener that falls a megabyte behind is dropped.
-- **YouTube hiccups.** A download that YouTube refuses (HTTP 403) before any audio arrives is retried up to three times. When three songs in a row will not play, the engine stops and puts them back at the front of the queue, instead of running through all of it.
+- **YouTube hiccups.** A download that YouTube refuses (HTTP 403) before any audio arrives is retried up to three times. A song that still will not play is passed over, and a `notice` event says so in the Web UI and in Discord. When three in a row will not play, the engine stops and puts them back at the front of the queue, instead of running through all of it.
 - **Staying connected.** `voiceOutput` keeps asking for the voice connection while it is lost, at a steady pace, for up to ten minutes; the song waits and goes on where it was. Only then does FleetSound leave the channel.
 
 ## Spotify Connect
@@ -88,7 +88,7 @@ The queue (with an interrupted song and its position first), volume, repeat mode
 
 ## Recaps
 
-`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, who asked, how long it played, whether it was skipped). When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up seven days. Plays are kept for 30 days, at most 3000, in the same state file.
+`src/recap.js` keeps a diary next to the engine, not in it: it follows the state events and notes each song that played ten seconds or more (title, artist, who asked, how long it played, whether it was skipped). On repeat, every time counts; a song that was interrupted and goes on later stays one play. When the voice channel is left after three songs or more, it emits a `recap` event, which the gateway posts as a silent embed. `/recap` sums up seven days. Plays are kept for 30 days, at most 3000, in the same state file.
 
 ## Soundboard
 
@@ -96,7 +96,7 @@ The queue (with an interrupted song and its position first), volume, repeat mode
 
 ## The queue: turns and autoplay
 
-Two switches in the engine, saved with the queue. *Take turns* places a new song with `fairIndex()`: rounds are counted per person (the playing song is its requester's first), and the song goes before the first song of a later round than its own. *Autoplay* works from the engine's one-second tick: once the last song people asked for plays, it asks the yt-dlp adapter for songs related to it (`related()`: YouTube's own mix for that video, about 2 s) and queues the first one not played lately, preferring another artist. Being in the queue early, it preloads like any other song. Songs people add go before autoplay's.
+Two switches in the engine, saved with the queue. *Take turns* places a new song with `fairIndex()`: rounds are counted per person (the playing song is its requester's first), and the song goes before the first song of a later round than its own. *Autoplay* works from the engine's one-second tick: once the last song people asked for plays, it asks the yt-dlp adapter for songs related to it (`related()`: YouTube's own mix for that video, about 2 s) and queues the first one not played lately, preferring another artist. Being in the queue early, it preloads like any other song. The other finds are kept, for when someone removes the pick or YouTube refuses it; a failed lookup is tried again a few times, each after a longer wait. If the queue ran out meanwhile, the pick starts by itself, but never after a stop. What played lately is saved with the queue, so a restart does not bring it back. Songs people add go before autoplay's pick.
 
 ## Intros and favourites
 

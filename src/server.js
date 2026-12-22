@@ -32,8 +32,9 @@ async function shutdown(signal) {
   console.log(`\nReceived ${signal}, shutting down FleetSound cleanly...`);
   try {
     app.output?.disconnect();
-    await discordClient?.destroy();
-    await app.close();
+    // close() saves the queue at once. It does not wait for Discord, which can take half a
+    // minute when it is out of reach: Docker ends FleetSound after ten seconds.
+    await Promise.all([app.close(), discordClient?.destroy()]);
   } catch (err) {
     console.error('Shutdown error:', err);
   }

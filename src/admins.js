@@ -5,7 +5,8 @@
 
 const KEEP_MS = 60_000; // asked of Discord at most once a minute per person, so a new role counts soon
 const RETRY_MS = 10_000; // after a hiccup
-const UNKNOWN_MEMBER = new Set([10007, 10013]); // Discord's own "no such member" and "no such user"
+/** Discord's own "no such member" and "no such user", not just an answer that did not come. */
+export const isGone = (err) => err.code === 10007 || err.code === 10013;
 
 export class Admins {
   #known = new Map(); // user id → { admin, until }
@@ -24,9 +25,8 @@ export class Admins {
     return member.id === member.guild.ownerId || member.roles.cache.some((r) => r.id === this.role || r.name.toLowerCase() === wanted);
   }
 
-  /** For someone known by id only, as in the Web UI. */
+  /** For someone known by id only, as in the Web UI. Asks even when everyone is an admin: it keeps their roles fresh. */
   async check(userId) {
-    if (!this.role) return true;
     const known = this.#known.get(userId);
     if (known && this.now() < known.until) return known.admin;
     let admin;
@@ -35,8 +35,8 @@ export class Admins {
       admin = this.has(await this.fetchMember(userId));
     } catch (err) {
       // Really gone, or could Discord just not say? Then the last answer stands a little longer.
-      const gone = UNKNOWN_MEMBER.has(err.code);
-      admin = gone ? false : known?.admin ?? false;
+      const gone = isGone(err);
+      admin = !this.role || (gone ? false : known?.admin ?? false);
       if (!gone) keep = RETRY_MS;
     }
     this.#known.set(userId, { admin, until: this.now() + keep });

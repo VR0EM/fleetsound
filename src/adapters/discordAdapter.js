@@ -61,7 +61,7 @@ function recapText(recap) {
 }
 
 /** Markdown-safe text: a title like "Song [Remix](x)" must not become a link of its own. */
-const escapeMarkdown = (text) => String(text).replace(/[\\[\]()*_~`|>]/g, '\\$&');
+export const escapeMarkdown = (text) => String(text).replace(/[\\[\]()*_~`|>]/g, '\\$&');
 const trackLink = (t) =>
   /^https?:\/\/[^\s)]+$/.test(t.sourceUrl ?? '') ? `[${escapeMarkdown(t.title)}](${t.sourceUrl})` : escapeMarkdown(t.title);
 

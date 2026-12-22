@@ -189,7 +189,13 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
 }
 
 /* In voice: a speaker with waves. Out of voice: the speaker crossed out, and dimmed. */
@@ -892,7 +898,7 @@ input:focus-visible {
 }
 
 .inline-form:focus-within {
-  border-color: var(--hairline-strong);
+  border-color: var(--ink-secondary);
 }
 
 .input-icon,
@@ -911,6 +917,14 @@ input:focus-visible {
   font-size: 0.86rem;
   outline: none;
   min-width: 0;
+}
+
+/* Smaller than this, an iPhone zooms the page in on a tap. */
+@media (pointer: coarse) {
+  .inline-form input,
+  #introSelect {
+    font-size: 16px;
+  }
 }
 
 .inline-form input:read-only {
